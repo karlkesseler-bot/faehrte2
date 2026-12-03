@@ -265,6 +265,9 @@ button.act.grow{border-style:dashed}
 .tasks li small{color:var(--muted);font:500 12px var(--mono)}.tasks li .xpbar{grid-column:1/-1}
 .tasks li.done span{color:var(--safe)}
 .nextp{font-size:14px;margin:4px 0}
+.mseg{flex:none;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:8px 0 4px}
+.mseg button{font:inherit;font-weight:600;font-size:14px;padding:9px 6px;background:var(--panel);color:var(--ink);border:0;cursor:pointer}
+.mseg button+button{border-left:1px solid var(--line)}.mseg button.on{background:var(--me);color:var(--on-accent)}
 </style>
 
 <div class="app">
@@ -1036,7 +1039,7 @@ let bubKey='';
 function bubbles(){
   if(!S||S.mode!=='play'||anim)return[];const day=dayOf(S.t),cl=coverLeft(),inside=S.t<S.shelterUntil;
   const hideTxt=()=>inside?'Du bist schon versteckt':cl<1?'Heute schon 2× versteckt':`2 Std. · heute noch ${cl}×`;
-  const out=nearPois().map(p=>{const b={id:p.id,x:p.x,y:p.y,h:p.type==='shelter'?(p.sub==='church'?80:44):p.type==='tower'?64:24,acts:[]};
+  const out=nearPois().map(p=>{const b={id:p.id,x:p.x,y:p.y,h:p.type==='shelter'?(p.sub==='church'?(p.big?112:80):44):p.type==='tower'?64:24,acts:[]};
     if(p.type==='crate')b.acts.push({a:'poi',t:'Kiste öffnen',s:'Deckel bleibt offen'});
     else if(p.type==='tower')b.acts.push({a:'poi',t:'Turm besteigen',s:'1 Std. Entfernung zum Jäger'});
     else{if(S.used[p.id]!==day&&S.side!=='hunter')b.acts.push({a:'poi',t:'Verstecken',s:hideTxt(),off:inside||cl<1});
@@ -1121,7 +1124,7 @@ async function loadOSM(force){
   if(!S.geo)return;const c=toLL(S.me.x,S.me.y);
   if(!force&&S.osmAt&&dist(S.me,S.osmAt)<6)return;
   const R=12000,a=`(around:${R},${c.lat.toFixed(5)},${c.lon.toFixed(5)})`;
-  const q=`[out:json][timeout:25];(nwr["amenity"="place_of_worship"]${a};nwr["amenity"="shelter"]${a};nwr["tourism"~"^(alpine_hut|wilderness_hut)$"]${a};nwr["man_made"="tower"]["tower:type"="observation"]${a};nwr["tourism"="viewpoint"]${a};nwr["leisure"="picnic_table"]${a};nwr["tourism"="picnic_site"]${a};);out center tags 1500;`;
+  const q=`[out:json][timeout:40];(nwr["amenity"="place_of_worship"]${a};wr["building"~"^(church|cathedral|chapel)$"]${a};nwr["historic"~"^(church|chapel|monastery)$"]${a};nwr["amenity"="monastery"]${a};nwr["amenity"="shelter"]["shelter_type"!~"^(public_transport|bus_stop)$"]${a};nwr["tourism"~"^(alpine_hut|wilderness_hut)$"]${a};nwr["man_made"="tower"]["tower:type"="observation"]${a};nwr["tourism"="viewpoint"]${a};);out center tags;(nwr["tourism"="picnic_site"]${a};nwr["leisure"="picnic_table"]${a};);out center tags 400;`;
   setGps('Lade Orte aus OpenStreetMap …');
   for(const url of OVERPASS){
     try{const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),30000);
@@ -1129,12 +1132,16 @@ async function loadOSM(force){
       if(!r.ok)continue;const js=await r.json();const have=new Set((S.osm||[]).map(p=>p.id));S.osm=S.osm||[];let n=0;
       for(const e of js.elements){const lat=e.lat??e.center?.lat,lon=e.lon??e.center?.lon;if(lat==null)continue;const t=e.tags||{},id=e.type[0]+e.id;if(have.has(id))continue;
         let type,sub=null;
-        if(t.amenity==='place_of_worship'){type='shelter';sub='church'}
+        if(t.amenity==='place_of_worship'||t.amenity==='monastery'||/^(church|cathedral|chapel)$/.test(t.building||'')||/^(church|chapel|monastery)$/.test(t.historic||'')){type='shelter';sub='church'}
         else if(t.amenity==='shelter'||t.tourism==='alpine_hut'||t.tourism==='wilderness_hut'){type='shelter';sub='hut'}
         else if(t.man_made==='tower'||t.tourism==='viewpoint')type='tower';
         else type='crate';
-        const xy=toXY(lat,lon);S.osm.push({id,type,sub,x:xy.x,y:xy.y,name:t.name||'',kit:sub==='church'?osmKit(t):null,wiki:t.wikipedia||'',wd:t.wikidata||''});n++}
-      S.osmOk=true;S.osmAt={x:S.me.x,y:S.me.y};discover(false);saveS();renderAll();setGps(`${n} Orte geladen`);return;
+        const xy=toXY(lat,lon),big=sub==='church'&&(t.building==='cathedral'||!!t.heritage||/(^|\s)(Dom|Basilika|Münster|Kathedrale|Kloster|Abtei|Stift)(\s|$)/i.test(t.name||''));
+        const dup=S.osm.find(q=>q.type===type&&q.sub===sub&&Math.hypot(q.x-xy.x,q.y-xy.y)<0.07);
+        if(dup){if(!dup.name&&t.name)dup.name=t.name;if(big){dup.big=1;dup.kit={...(dup.kit||{}),towers:2};S.found[dup.id]=1}continue}
+        const kit=sub==='church'?osmKit(t):null;if(big)kit.towers=2;
+        S.osm.push({id,type,sub,x:xy.x,y:xy.y,name:t.name||'',kit,big:big?1:0,wiki:t.wikipedia||'',wd:t.wikidata||''});if(big)S.found[id]=1;n++}
+      S.osmOk=true;S.osmV=2;S.osmAt={x:S.me.x,y:S.me.y};discover(false);saveS();renderAll();setGps(`${n} Orte geladen`);return;
     }catch(e){}
   }
   setGps('Orte konnten nicht geladen werden. Es gibt Ersatz-Orte.',true);
@@ -1328,11 +1335,12 @@ function stitch(segs){const near=(a,b)=>Math.abs(a.x-b.x)<1e-6&&Math.abs(a.y-b.y
     rings.push(r)}return rings}
 function rasterize(js,x0,y0,n){
   const T={x0,y0,n,cell:TG.cell,c:new Uint8Array(n*n),sl:new Uint8Array(n*n)};
-  const polys=[],water=[],roads=[],paths=[],bars=[],streams=[],bridges=[],xs=[];
+  const gways=[],polys=[],water=[],roads=[],paths=[],bars=[],streams=[],bridges=[],xs=[];
   const P=g=>g.map(q=>toXY(q.lat,q.lon));
   for(const e of js.elements||[]){const t=e.tags||{};
     if(e.type==='node'){if(t.railway)xs.push(toXY(e.lat,e.lon));continue}
     if(e.type==='way'&&e.geometry){const g=P(e.geometry);
+      if(t.highway&&!/^motorway/.test(t.highway)&&e.nodes)gways.push({g,ids:e.nodes,f:ROADS.test(t.highway)?0:1});
       if(t.highway){if(/^motorway/.test(t.highway)){if(!yes(t.bridge)&&!yes(t.tunnel))bars.push(g)}
         else if(yes(t.bridge)||yes(t.tunnel))bridges.push(g);else(ROADS.test(t.highway)?roads:paths).push(g);continue}
       if(t.railway){if(!yes(t.bridge)&&!yes(t.tunnel))bars.push(g);continue}
@@ -1350,14 +1358,19 @@ function rasterize(js,x0,y0,n){
   bars.forEach(g=>lineCells(T,g,k=>{T.c[k]=TC.block}));
   bridges.forEach(g=>lineCells(T,g,k=>{T.c[k]=TC.road}));
   xs.forEach(p=>{for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const k=tIdx(T,p.x+dx*T.cell,p.y+dy*T.cell);if(k>=0)T.c[k]=TC.road}});
-  terFactors(T);return T;
+  T.g=buildGraph(gways);graphIndex(T);terFactors(T);return T;
 }
 function terFactors(T){T.f=new Float32Array(T.n*T.n);for(let k=0;k<T.f.length;k++){const c=T.c[k];T.f[k]=TF[c]*(OFFROAD[c]?1+Math.min(1,T.sl[k]/1000*5):1)}}
 const b64e=u=>{let s='';for(let i=0;i<u.length;i+=8192)s+=String.fromCharCode.apply(null,u.subarray(i,i+8192));return btoa(s)};
 const b64d=s=>Uint8Array.from(atob(s),ch=>ch.charCodeAt(0));
-function saveTer(){try{if(TER)localStorage.setItem('faehrte-ter-1',JSON.stringify({x0:TER.x0,y0:TER.y0,n:TER.n,cell:TER.cell,lat0:S.geo.lat0,lon0:S.geo.lon0,c:b64e(TER.c),sl:b64e(TER.sl),elev:!!TER.elev}))}catch(e){}}
-function restoreTer(){try{const d=JSON.parse(localStorage.getItem('faehrte-ter-1'));if(!d||!S.geo||d.lat0!==S.geo.lat0||d.lon0!==S.geo.lon0)return;
-  TER={x0:d.x0,y0:d.y0,n:d.n,cell:d.cell,c:b64d(d.c),sl:b64d(d.sl),elev:d.elev};terFactors(TER);snapC.clear()}catch(e){}}
+const u8=a=>new Uint8Array(a.buffer,a.byteOffset,a.byteLength);
+function saveTer(){if(!TER)return;const G=TER.g;
+  try{localStorage.removeItem('faehrte-ter-1');localStorage.setItem('faehrte-ter-2',JSON.stringify({x0:TER.x0,y0:TER.y0,n:TER.n,cell:TER.cell,lat0:S.geo.lat0,lon0:S.geo.lon0,c:b64e(TER.c),sl:b64e(TER.sl),elev:!!TER.elev,
+    g:G?{x:b64e(u8(G.x)),y:b64e(u8(G.y)),ea:b64e(u8(G.ea)),eb:b64e(u8(G.eb)),ef:b64e(G.ef)}:null}))}catch(e){try{localStorage.removeItem('faehrte-ter-2')}catch(e2){}}}
+function restoreTer(){try{const d=JSON.parse(localStorage.getItem('faehrte-ter-2'));if(!d||!d.g||!S.geo||d.lat0!==S.geo.lat0||d.lon0!==S.geo.lon0)return;
+  const f32=s=>new Float32Array(b64d(s).buffer),i32=s=>new Int32Array(b64d(s).buffer);
+  TER={x0:d.x0,y0:d.y0,n:d.n,cell:d.cell,c:b64d(d.c),sl:b64d(d.sl),elev:d.elev,g:{x:f32(d.g.x),y:f32(d.g.y),ea:i32(d.g.ea),eb:i32(d.g.eb),ef:b64d(d.g.ef)}};
+  graphIndex(TER);terFactors(TER);snapC.clear()}catch(e){TER=null}}
 async function loadTerrain(force){
   if(!S||!S.geo||terBusy)return;
   if(!force&&TER){const cx=TER.x0+TER.n*TER.cell/2,cy=TER.y0+TER.n*TER.cell/2;if(Math.max(Math.abs(S.me.x-cx),Math.abs(S.me.y-cy))<TG.half-1.5)return}
@@ -1433,15 +1446,17 @@ function travel(o,goal,budget,far){
 }
 // Dein Weg zum angetippten Ziel
 function planFor(t){
-  const budget=reach(),key=[t.x,t.y,S.me.x,S.me.y,budget,!!TER,TER&&TER.elev].join();if(planC&&planC.key===key)return planC;
-  const r=TER?route(S.me,t):null;if(r&&r.none)return planC={key,none:1};
-  const full=r?r.pts:[{x:S.me.x,y:S.me.y},{x:t.x,y:t.y}];
+  const mode=S.moveMode||'road',budget=reach(),key=[t.x,t.y,S.me.x,S.me.y,budget,!!TER,TER&&TER.elev,mode].join();if(planC&&planC.key===key)return planC;
+  let r=null;if(TER)r=mode==='road'&&TER.g?roadRoute(S.me,t):route(S.me,t);
+  if(r&&r.none)return planC={key,none:1,mode};
+  const full=r?r.pts:[{x:S.me.x,y:S.me.y},{x:t.x,y:t.y}],fs=r&&r.fs;
   const pts=[full[0]],parts={road:0,off:0};let cost=0,ok=true;
-  for(let i=1;i<full.length;i++){const a=pts[pts.length-1],b=full[i],c=segCost(a,b),L=dist(a,b),cl=terC(lerp(a,b,.5));
-    if(!isFinite(c))return planC={key,none:1};
-    if(cost+c>budget){const fr=c?(budget-cost)/c:0,e=lerp(a,b,fr);pts.push(e);(cl===1||cl===2?parts.road+=L*fr:parts.off+=L*fr);cost=budget;ok=false;break}
-    cost+=c;pts.push(b);(cl===1||cl===2?parts.road+=L:parts.off+=L)}
-  return planC={key,pts,len:polyLen(pts),cost,end:pts[pts.length-1],full:ok,parts};
+  for(let i=1;i<full.length;i++){const a=pts[pts.length-1],b=full[i],L=dist(a,b),f=fs?fs[i-1]:null,c=f!=null?L*f:segCost(a,b);
+    const cl=f==null?terC(lerp(a,b,.5)):-1,onRoad=f!=null?f<=1:(cl===1||cl===2);
+    if(!isFinite(c))return planC={key,none:1,mode};
+    if(cost+c>budget){const fr=c?(budget-cost)/c:0;pts.push(lerp(a,b,fr));if(onRoad)parts.road+=L*fr;else parts.off+=L*fr;cost=budget;ok=false;break}
+    cost+=c;pts.push(b);if(onRoad)parts.road+=L;else parts.off+=L}
+  return planC={key,pts,len:polyLen(pts),cost,end:pts[pts.length-1],full:ok,parts,mode};
 }
 function snapPoi(p){if(!TER)return p;let s=snapC.get(p.id);if(s)return s;s=p;const T=TER,k0=tIdx(T,p.x,p.y);
   if(k0>=0){const i0=k0%T.n,j0=(k0/T.n)|0;let best=null,bd=1e9;
@@ -1458,8 +1473,8 @@ function nextPlaceHTML(){if(S.mode!=='play'||S.target||anim)return '';const day=
   const L=poisNear(S.me.x,S.me.y,3).filter(p=>S.found[p.id]&&(p.type==='shelter'?S.looted[p.id]!==day||S.used[p.id]!==day:S.used[p.id]!==day));if(!L.length)return '';
   const p=nearest(S.me,L),d=dist(S.me,p),nm=p.type==='crate'?'Kiste':p.type==='tower'?(p.name||'Aussichtspunkt'):(p.name||(p.sub==='church'?'Kirche':'Hütte'));
   return `<p class="nextp">${d<=nearR()?`Deine Figur steht bei: <b>${esc(nm)}</b>`:`Nächster Ort: <b>${esc(nm)}</b> · ${d<1?Math.round(d*1000)+' m':fmt(d)+' km'} ${dirName(Math.atan2(p.y-S.me.y,p.x-S.me.x))}`}</p>`}
-function idleMsg(){return `Tippe auf die Karte, um ${S.side==='hunter'?'die Gejagten zu verfolgen':'auszuweichen'}. Bis zu ${fmt(reach())} km Weg möglich. Straßen gehen schneller, Gelände kostet mehr. Deine echten Schritte bringen neue km.`}
-function planMsg(){const p=planFor(S.target);if(p.none)return 'Dorthin gibt es keinen Weg: Fluss, Autobahn oder Gleise ohne Brücke oder Übergang.';
+function idleMsg(){return `Tippe auf die Karte, um ${S.side==='hunter'?'die Gejagten zu verfolgen':'auszuweichen'}. Bis zu ${fmt(reach())} km Weg möglich. ${(S.moveMode||'road')==='road'?'Du bleibst auf Straßen und Wegen.':'Querfeldein: kürzer, aber Gelände kostet mehr.'} Deine echten Schritte bringen neue km.`}
+function planMsg(){const p=planFor(S.target);if(p.none)return p.mode==='road'?'Über Straßen und Wege kommst du dort nicht hin. Wähle „Querfeldein“.':'Dorthin gibt es keinen Weg: Fluss, Autobahn oder Gleise ohne Brücke oder Übergang.';
   const t=p.end,pr=[];if(p.parts.road>0.02)pr.push(`${fmt(p.parts.road)} auf Straßen und Wegen`);if(p.parts.off>0.02)pr.push(`${fmt(p.parts.off)} querfeldein`);
   return `Ziel: <strong>${fmt(p.len)} km nach ${dirName(Math.atan2(t.y-S.me.y,t.x-S.me.x))}</strong>, kostet ${fmt(p.cost)} km${pr.length?` (${pr.join(', ')})`:''}.${p.full?'':' Weiter reicht es gerade nicht.'}`}
 
@@ -1490,6 +1505,55 @@ function tasksHTML(){const D=S.daily;if(!D)return '';
   return `<div class="sec">Tagesaufgaben${S.streak?` · Serie ${S.streak} ${S.streak>1?'Tage':'Tag'}`:''}</div><ul class="tasks">${D.list.map(e=>{const T=TASKS[e.k],pc=Math.round(Math.min(1,e.n/e.goal)*100);
     return `<li class="${e.done?'done':''}"><span>${e.done?'✓ ':''}${T.t(e.goal)}</span><small>${T.km?`${fmt(e.n)} / ${e.goal} km`:`${Math.floor(e.n)} / ${e.goal}`}</small><i class="xpbar"><b style="width:${pc}%"></b></i></li>`}).join('')}</ul>
     <p class="hint">Je Aufgabe 3 Tokens und 15 EP. Alle drei: 1 Punkt und Ausrüstung.</p>`}
+
+
+/* ---------- Straßennetz ---------- */
+const EFAC=[0.9,1];
+function buildGraph(ws){const m=new Map(),X=[],Y=[],A=[],B=[],F=[];let extra=-1;
+  const nd=(id,p)=>{let k=m.get(id);if(k==null){k=X.length;m.set(id,k);X.push(p.x);Y.push(p.y)}return k};
+  const add=(a,b,f)=>{if(a!==b){A.push(a);B.push(b);F.push(f)}};
+  for(const w of ws){if(!w.ids||w.ids.length!==w.g.length)continue;let pr=nd(w.ids[0],w.g[0]);
+    for(let s=1;s<w.g.length;s++){const k=nd(w.ids[s],w.g[s]),L=dist(w.g[s-1],w.g[s]),parts=Math.ceil(L/0.05);let last=pr;
+      for(let q=1;q<parts;q++){const p=lerp(w.g[s-1],w.g[s],q/parts),id=extra--;const mk=nd(id,p);add(last,mk,w.f);last=mk}
+      add(last,k,w.f);pr=k}}
+  return{x:Float32Array.from(X),y:Float32Array.from(Y),ea:Int32Array.from(A),eb:Int32Array.from(B),ef:Uint8Array.from(F)}}
+function graphIndex(T){const G=T.g;if(!G)return;const N=G.x.length,E=G.ea.length,off=new Int32Array(N+1);
+  for(let e=0;e<E;e++){off[G.ea[e]+1]++;off[G.eb[e]+1]++}for(let i=0;i<N;i++)off[i+1]+=off[i];
+  const pos=off.slice(),adj=new Int32Array(2*E),adjE=new Int32Array(2*E);
+  for(let e=0;e<E;e++){const a=G.ea[e],b=G.eb[e];adj[pos[a]]=b;adjE[pos[a]++]=e;adj[pos[b]]=a;adjE[pos[b]++]=e}
+  G.off=off;G.adj=adj;G.adjE=adjE;const head=new Int32Array(T.n*T.n).fill(-1),next=new Int32Array(N).fill(-1);
+  for(let i=0;i<N;i++){const k=tIdx(T,G.x[i],G.y[i]);if(k<0)continue;next[i]=head[k];head[k]=i}G.head=head;G.next=next}
+function nearNodes(p,maxD,cnt){const T=TER,G=T&&T.g;if(!G||!G.head)return[];const R=Math.ceil(maxD/T.cell),
+  i0=Math.floor((p.x-T.x0)/T.cell),j0=Math.floor((p.y-T.y0)/T.cell),out=[];
+  for(let j=Math.max(0,j0-R);j<=Math.min(T.n-1,j0+R);j++)for(let i=Math.max(0,i0-R);i<=Math.min(T.n-1,i0+R);i++)
+    for(let k=G.head[j*T.n+i];k!==-1;k=G.next[k]){const d=Math.hypot(G.x[k]-p.x,G.y[k]-p.y);if(d<=maxD)out.push([d,k])}
+  return out.sort((a,b)=>a[0]-b[0]).slice(0,cnt).map(q=>q[1])}
+function lineCost(A,P){const d=dist(A,P),N=Math.max(1,Math.ceil(d/0.025));let c=0,last=A;
+  for(let s=1;s<=N;s++){const p=lerp(A,P,s/N),f=terF(p);if(!isFinite(f))return Infinity;c+=dist(last,p)*f;last=p}return c}
+function roadRoute(A,B){const T=TER,G=T&&T.g;if(!G||!G.head||!G.x.length)return null;
+  const P=k=>({x:G.x[k],y:G.y[k]});
+  let starts=nearNodes(A,1,10).map(k=>[k,lineCost(A,P(k))]).filter(q=>isFinite(q[1]));
+  if(!starts.length){const k=nearNodes(A,1,1)[0];if(k==null)return{none:1};starts=[[k,dist(A,P(k))*1.3]]}
+  const tg=nearNodes(B,1,1)[0];if(tg==null)return{none:1};
+  const N=G.x.length,gs=new Float64Array(N).fill(Infinity),from=new Int32Array(N).fill(-1),fe=new Int32Array(N).fill(-1),done=new Uint8Array(N),heap=[];
+  const tx=G.x[tg],ty=G.y[tg],hh=k=>Math.hypot(G.x[k]-tx,G.y[k]-ty)*0.9;
+  const push=(k,p)=>{heap.push([p,k]);let i=heap.length-1;while(i){const q=(i-1)>>1;if(heap[q][0]<=heap[i][0])break;[heap[q],heap[i]]=[heap[i],heap[q]];i=q}};
+  const pop=()=>{const top=heap[0],last=heap.pop();if(heap.length){heap[0]=last;let i=0;for(;;){const l=2*i+1,r=l+1;let m=i;if(l<heap.length&&heap[l][0]<heap[m][0])m=l;if(r<heap.length&&heap[r][0]<heap[m][0])m=r;if(m===i)break;[heap[m],heap[i]]=[heap[i],heap[m]];i=m}}return top};
+  for(const [k,c] of starts)if(c<gs[k]){gs[k]=c;push(k,c+hh(k))}
+  let found=false;
+  while(heap.length){const [,k]=pop();if(done[k])continue;done[k]=1;if(k===tg){found=true;break}
+    for(let q=G.off[k];q<G.off[k+1];q++){const m=G.adj[q];if(done[m])continue;const e=G.adjE[q],c=gs[k]+Math.hypot(G.x[m]-G.x[k],G.y[m]-G.y[k])*EFAC[G.ef[e]];
+      if(c<gs[m]){gs[m]=c;from[m]=k;fe[m]=e;push(m,c+hh(m))}}}
+  if(!found)return{none:1};
+  const ks=[];for(let k=tg;k!==-1;k=from[k])ks.push(k);ks.reverse();
+  const pts=[{x:A.x,y:A.y}],fs=[];const k0=ks[0],L0=dist(A,P(k0));
+  if(L0>0.002){pts.push(P(k0));fs.push(L0>0?lineCost(A,P(k0))/L0:1)}
+  for(let q=1;q<ks.length;q++){pts.push(P(ks[q]));fs.push(EFAC[G.ef[fe[ks[q]]]])}
+  if(pts.length===1){pts.push(P(k0));fs.push(1)}
+  return{pts,fs};
+}
+function modeHTML(){if(S.mode!=='play'||isNight(S.t))return '';const m=S.moveMode||'road';
+  return `<div class="mseg" role="group" aria-label="Wie willst du ziehen?"><button data-a="mode" data-v="road" class="${m==='road'?'on':''}" aria-pressed="${m==='road'}">Straßen und Wege</button><button data-a="mode" data-v="free" class="${m==='free'?'on':''}" aria-pressed="${m==='free'}">Querfeldein</button></div>`}
 
 /* ---------- Mehrere Jäger und Gejagte ---------- */
 const HKIND={hund:{name:'Spürhund',s:'schnell, wittert Spuren',sp:1.2,sense:8,trace:6},
@@ -1876,7 +1940,7 @@ function drawPois(){
     const dot=(x,y,r,c,a,sq)=>{ctx.globalAlpha=a;ctx.beginPath();if(sq)ctx.rect(x-r,y-r,2*r,2*r);else ctx.arc(x,y,r,0,Math.PI*2);ctx.fillStyle=c;ctx.fill();ctx.lineWidth=1.5;ctx.strokeStyle=colors.panel;ctx.stroke();ctx.globalAlpha=1};
     for(const p of poisNear(view.cx,view.cy,Math.hypot(W,H)/2*view.kpp+1)){if(!S.found[p.id])continue;
       if(S.fresh[p.id]&&S.t-S.fresh[p.id]<180&&S.used[p.id]!==day){ctx.beginPath();ctx.arc(sx(p.x),sy(p.y),7+(aniF%6),0,Math.PI*2);ctx.strokeStyle=colors.gold;ctx.lineWidth=2;ctx.globalAlpha=1-(aniF%6)/7;ctx.stroke();ctx.globalAlpha=1}
-      dot(sx(p.x),sy(p.y),p.type==='shelter'?4:3,p.type==='shelter'?colors.safe:p.type==='crate'?colors.gold:colors.me,S.used[p.id]===day?.35:.9)}
+      dot(sx(p.x),sy(p.y),p.big?6:p.type==='shelter'?4:3,p.type==='shelter'?colors.safe:p.type==='crate'?colors.gold:colors.me,S.used[p.id]===day?.35:.9)}
     for(const h of S.hideouts)dot(sx(h.x),sy(h.y),3.5,colors.me,1,true);
     if(S.fire){ctx.beginPath();ctx.arc(sx(S.fire.x),sy(S.fire.y),10,0,Math.PI*2);ctx.fillStyle=colors.hunter;ctx.globalAlpha=.2;ctx.fill();ctx.globalAlpha=1;dot(sx(S.fire.x),sy(S.fire.y),4,colors.hunter,1)}
     return;
@@ -1890,17 +1954,17 @@ function drawPois(){
     else if(p.type==='crate'){c=used?sprite('crateOpen',crateOpen):sprite('crate:'+(aniF%6),()=>crate2(aniF%6));name='Vorratskiste'}
     else{c=sprite('tower:'+(aniF%2),()=>tower2(aniF%2));name=p.name||'Aussichtspunkt'}
     const fresh=S.fresh[p.id]&&S.t-S.fresh[p.id]<180&&!used;
-    items.push({c,x:sx(p.x),y:sy(p.y),a:p.type==='crate'?1:p.type==='shelter'?(used&&S.looted[p.id]===day?.6:1):used?.45:1,name,fresh});
+    items.push({big:p.big,c,x:sx(p.x),y:sy(p.y),a:p.type==='crate'?1:p.type==='shelter'?(used&&S.looted[p.id]===day?.6:1):used?.45:1,name,fresh});
   }
   for(const h of S.hideouts) items.push({c:sprite('tent:'+(aniF%4),()=>tent2(aniF%4)),x:sx(h.x),y:sy(h.y),a:h.used===day&&!(S.t<S.shelterUntil)?.55:1,name:'Dein Versteck',me:1});
   if(S.fire) items.push({c:sprite('fire:'+(aniF%4),()=>fire2(aniF%4)),x:sx(S.fire.x)+14,y:sy(S.fire.y)+2,a:1,name:`Lagerfeuer bis ${hhmm(S.fire.until)}`,fire:1});
   items.sort((a,b)=>a.y-b.y).forEach(it=>{
-    const w=it.c.width*s,h=it.c.height*s;
+    const kk=s*(it.big?1.4:1),w=it.c.width*kk,h=it.c.height*kk;
     if(it.fire){ctx.beginPath();ctx.arc(it.x,it.y-6*s,26*s,0,Math.PI*2);ctx.fillStyle=colors.hunter;ctx.globalAlpha=.16;ctx.fill()}
     ctx.globalAlpha=it.a;ctx.drawImage(it.c,Math.round(it.x-w/2),Math.round(it.y-h+4*s),Math.round(w),Math.round(h));ctx.globalAlpha=1;
     if(it.fresh){const r=(it.c.width*s)/2+4+(aniF%6)*1.5;ctx.beginPath();ctx.ellipse(it.x,it.y,r,r*.45,0,0,Math.PI*2);ctx.strokeStyle=colors.gold;ctx.lineWidth=2;ctx.globalAlpha=1-(aniF%6)/7;ctx.stroke();ctx.globalAlpha=1;
       ctx.font='700 10px "JetBrains Mono",monospace';const ty=Math.round(it.y-it.c.height*s-2);ctx.textAlign='center';ctx.fillStyle=colors.gold;ctx.fillRect(it.x-14,ty-11,28,13);ctx.fillStyle=colors.panel;ctx.fillText('NEU',it.x,ty-1)}
-    if(view.kpp<0.035||it.fire) label(it.name,it.x,it.y+14,it.me?colors.me:it.fire?colors.hunter:colors.ink,'center');
+    if(view.kpp<0.035||it.fire||it.big) label(it.name,it.x,it.y+14,it.me?colors.me:it.fire?colors.hunter:colors.ink,'center');
   });
 }
 function resize(){
@@ -2041,7 +2105,7 @@ function renderDock(){
     const toNext=60-S.t%60;
     const gpsL=`<p class="${'gps'+(gpsMsg.startsWith('GPS ni')||gpsMsg.startsWith('Zu schnell')||gpsMsg.startsWith('Kein')||gpsMsg.startsWith('Orte konnten')?' bad':' ok')}" id="gpsLine">${esc(gpsMsg||(S.geo&&S.geo.demo?'Testmodus ohne GPS':'Warte auf GPS …'))}</p>`;
     h=`<div class="dock-head"><b>${night?'Nachtruhe':S.t<S.shelterUntil?`Versteckt bis ${hhmm(S.shelterUntil)}`:S.fire?`Am Lagerfeuer bis ${hhmm(S.fire.until)}`:S.side==='hunter'?'Auf der Jagd':'Unterwegs'}</b><span>${night?'Weiter um 07:00':`${S.side==='hunter'?`Du jagst · ${S.caught} gefangen`:`Verstecke heute noch ${coverLeft()}×`}`}</span></div>
-      <p>${msg}</p>${nextPlaceHTML()}${gpsL}
+      <p>${msg}</p>${modeHTML()}${nextPlaceHTML()}${gpsL}
       <div class="btns">${night
         ?`<button class="act primary" data-a="sleep">Bis 07:00 vorspulen</button>`
         :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>Ziehen</button><button class="act" data-a="wait"${anim?' disabled':''}>1 Std vorspulen<small>Testmodus</small></button>`}</div>
@@ -2066,6 +2130,7 @@ function act(e){const b=e.target.closest('[data-a]');if(!b||b.disabled)return;co
   else if(a==='sleep'){const h=hourOf(S.t);skip(((h>=23?24-h+7:7-h)*60)-S.t%60)}
   else if(a==='walk'||a==='bike')collect(a); else if(a==='buy')buy(b.dataset.k); else if(a==='use')usePerk(b.dataset.k); else if(a==='poi')usePoi(b.dataset.id); else if(a==='loot')lootPoi(b.dataset.id); else if(a==='hide')useHide(b.dataset.id); else if(a==='build')build(b.dataset.k); else if(a==='abil')useAbil(b.dataset.k);
   else if(a==='sheet'){sheet=(b.dataset.s&&sheet!==b.dataset.s)?b.dataset.s:null;renderLS()}
+  else if(a==='mode'){S.moveMode=b.dataset.v;planC=null;renderAll()}
   else if(a==='reset'){if(confirm('Laufendes Spiel löschen? Ausrüstung und Stufe bleiben.')){localStorage.removeItem('faehrte-game-1');location.reload()}}
   else if(a==='xp'){addXP(200);renderAll()} else if(a==='tok'){P.tok+=50;saveP();renderAll()}
   else if(a==='crate'){const g=rollItem();openLoot('Test-Kiste',['+5 EP'],g);addXP(5)}
@@ -2083,7 +2148,7 @@ const retheme=()=>{readColors();draw()};
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',retheme);
 new MutationObserver(retheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
-function fixS(){if(!S.daily)newDaily();delete S.real;delete S.off;if(!S.hunters)initCast();S.usedBy=S.usedBy||{};S.traps=S.traps||{};S.looted=S.looted||{};S.fresh=S.fresh||{};S.trace=S.trace||[];S.cfg={...CFG0,...S.cfg};syncBot()}
+function fixS(){if(S.osmV!==2){S.osm=[];S.osmAt=null;S.osmOk=false}if(!S.daily)newDaily();delete S.real;delete S.off;if(!S.hunters)initCast();S.usedBy=S.usedBy||{};S.traps=S.traps||{};S.looted=S.looted||{};S.fresh=S.fresh||{};S.trace=S.trace||[];S.cfg={...CFG0,...S.cfg};syncBot()}
 function begin(geo){startGeo=geo;$('#start').hidden=true;TER=null;newGame();loadTerrain(true);if(!geo.demo)startGps();renderAll();if(geo.demo)setGps('Testmodus ohne GPS')}
 $('#startGps').onclick=()=>{const m=$('#startMsg');if(!navigator.geolocation){m.textContent='Dein Browser kann keinen Standort liefern.';return}
   m.textContent='Suche deinen Standort …';
