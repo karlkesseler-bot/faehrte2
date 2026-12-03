@@ -1452,28 +1452,13 @@ function drawTerDebug(){if(!debug||!TER)return;const T=TER,s=T.cell/view.kpp;if(
   for(let j=0;j<T.n;j++)for(let i=0;i<T.n;i++){const c=T.c[j*T.n+i];if(c!==TC.block&&c!==TC.road&&c!==TC.path)continue;const X=sx(T.x0+i*T.cell),Y=sy(T.y0+(j+1)*T.cell);if(X<-s||Y<-s||X>W||Y>H)continue;
     ctx.fillStyle=c===TC.block?'#d03020':c===TC.road?'#f0c040':'#a07a40';ctx.fillRect(X,Y,s+.5,s+.5)}ctx.globalAlpha=1}
 
-/* ---------- Echte Nähe (GPS) ---------- */
-const nearR=()=>S.geo&&!S.geo.demo?0.08:0.5;
-function placeMe(to,check){
-  const from={x:S.me.x,y:S.me.y};
-  if(check&&S.mode==='play'&&!isNight(S.t)){
-    if(S.side==='runner'&&!(S.t<S.shelterUntil)){for(const h of S.hunters)if(segDist(from,to,h).d<=S.cfg.catchR){S.me.x=to.x;S.me.y=to.y;caughtMe(h,`Du bist ${h.name} direkt in die Arme gelaufen.`);break}}
-    else if(S.side==='hunter')for(const r of liveRunners())if(!(S.t<r.hideUntil)&&segDist(from,to,r).d<=S.cfg.catchR)catchPrey(r);
-  }
-  S.me.x=to.x;S.me.y=to.y;
-  if(S.t<S.shelterUntil&&S.hideAt&&dist(S.me,S.hideAt)>0.12){S.shelterUntil=-1;addLog(stamp(),'Du hast dein Versteck verlassen.');toast('Du hast dein Versteck verlassen.')}
-  if(S.fire&&dist(S.me,S.fire)>0.12){S.fire=null;addLog(stamp(),'Du verlässt das Lagerfeuer. Es geht aus, ohne Belohnung.')}
-  const lt=S.trailMe[S.trailMe.length-1];if(!lt||Math.hypot(lt[0]-to.x,lt[1]-to.y)>0.03){S.trailMe.push([to.x,to.y]);if(S.trailMe.length>3000)S.trailMe.splice(0,500)}
-  if(!S.discAt||dist(S.me,S.discAt)>0.2){S.discAt={x:S.me.x,y:S.me.y};discover(false);loadOSM(false);loadTerrain(false)}
-  planC=null;if(Date.now()-lastPan>30000){view.cx=S.me.x;view.cy=S.me.y}
-}
-function nextPlaceHTML(){if(!S.geo||S.geo.demo||S.mode!=='play')return '';const day=dayOf(S.t);
+/* ---------- Orte in der Nähe der Figur ---------- */
+const nearR=()=>0.5;
+function nextPlaceHTML(){if(S.mode!=='play'||S.target||anim)return '';const day=dayOf(S.t);
   const L=poisNear(S.me.x,S.me.y,3).filter(p=>S.found[p.id]&&(p.type==='shelter'?S.looted[p.id]!==day||S.used[p.id]!==day:S.used[p.id]!==day));if(!L.length)return '';
   const p=nearest(S.me,L),d=dist(S.me,p),nm=p.type==='crate'?'Kiste':p.type==='tower'?(p.name||'Aussichtspunkt'):(p.name||(p.sub==='church'?'Kirche':'Hütte'));
-  return `<p class="nextp">${d<=nearR()?`Du stehst bei: <b>${esc(nm)}</b>`:`Nächster Ort: <b>${esc(nm)}</b> · ${d<1?Math.round(d*1000)+' m':fmt(d)+' km'} ${dirName(Math.atan2(p.y-S.me.y,p.x-S.me.x))}`}</p>`}
-function idleMsg(){const gps=S.geo&&!S.geo.demo,h=S.side==='hunter';
-  return gps?`Geh los, deine Figur folgt dir. Kisten und Verstecke öffnest du, wenn du wirklich dort stehst. Notfall-Sprint: auf die Karte tippen (bis ${fmt(reach())} km).`
-    :`Tippe auf die Karte, um ${h?'die Gejagten zu verfolgen':'auszuweichen'}. Bis zu ${fmt(reach())} km Weg möglich. Straßen gehen schneller, Gelände kostet mehr.`}
+  return `<p class="nextp">${d<=nearR()?`Deine Figur steht bei: <b>${esc(nm)}</b>`:`Nächster Ort: <b>${esc(nm)}</b> · ${d<1?Math.round(d*1000)+' m':fmt(d)+' km'} ${dirName(Math.atan2(p.y-S.me.y,p.x-S.me.x))}`}</p>`}
+function idleMsg(){return `Tippe auf die Karte, um ${S.side==='hunter'?'die Gejagten zu verfolgen':'auszuweichen'}. Bis zu ${fmt(reach())} km Weg möglich. Straßen gehen schneller, Gelände kostet mehr. Deine echten Schritte bringen neue km.`}
 function planMsg(){const p=planFor(S.target);if(p.none)return 'Dorthin gibt es keinen Weg: Fluss, Autobahn oder Gleise ohne Brücke oder Übergang.';
   const t=p.end,pr=[];if(p.parts.road>0.02)pr.push(`${fmt(p.parts.road)} auf Straßen und Wegen`);if(p.parts.off>0.02)pr.push(`${fmt(p.parts.off)} querfeldein`);
   return `Ziel: <strong>${fmt(p.len)} km nach ${dirName(Math.atan2(t.y-S.me.y,t.x-S.me.x))}</strong>, kostet ${fmt(p.cost)} km${pr.length?` (${pr.join(', ')})`:''}.${p.full?'':' Weiter reicht es gerade nicht.'}`}
@@ -1692,7 +1677,6 @@ function advance(mins){
       const d=dayOf(S.t);
       if(d>S.cfg.days){S.mode='over';S.result=S.side==='hunter'?'hlose':'win';addLog(stamp(),S.side==='hunter'?`Die Zeit ist um. ${liveRunners().length} Gejagte haben durchgehalten.`:`Du hast ${S.cfg.days} Tage überlebt.`);break}
       S.pts+=1; S.dayGain=0; addLog(stamp(),`Tag ${d} beginnt. +1 Punkt.`);
-      if(S.real&&S.off&&Math.hypot(S.off.x,S.off.y)>0.05){S.off={x:0,y:0};S.me.x=S.real.x;S.me.y=S.real.y;S.trailMe.push([S.me.x,S.me.y]);planC=null;addLog(stamp(),'Neuer Tag: Deine Figur steht wieder an deinem echten Standort.')}
       newDaily();
       addXP(20);
       if(d%3===1){const g=rollItem(1); if(g){addLog(stamp(),`Belohnung: ${g.name} (${RAR[g.rar].label}).`);setTimeout(()=>openLoot(`Belohnung für ${d-1} Tage`,['Du hast drei weitere Tage durchgehalten.','+20 EP'],g),300)}}
@@ -1726,22 +1710,17 @@ function startGps(){
 function onPos(pos){
   if(!S||!S.geo||S.geo.demo)return;const c=pos.coords,p={lat:c.latitude,lon:c.longitude,t:pos.timestamp||Date.now()};
   if(c.accuracy>40){setGps(`GPS ungenau (±${Math.round(c.accuracy)} m)`);return}
-  const xy=toXY(p.lat,p.lon),L=S.gpsLast;
-  if(!L||!S.real){S.gpsLast=p;S.real=xy;S.off={x:S.me.x-xy.x,y:S.me.y-xy.y};setGps('GPS aktiv');saveS();return}
+  const L=S.gpsLast;if(!L||p.t-L.t>300000){S.gpsLast=p;setGps('GPS aktiv');saveS();return}
   const d=havKm(L,p),h=(p.t-L.t)/3600000;if(d<0.015)return;
-  const v=h>0?d/h:999,gap=p.t-L.t>300000;S.off=S.off||{x:0,y:0};
-  S.gpsLast=p;S.real=xy;const to={x:xy.x+S.off.x,y:xy.y+S.off.y};
-  if(v>30||gap){placeMe(to,false);
-    if(d>1&&S.mode==='play'&&S.side==='runner'&&!isNight(S.t)){S.alarm={until:S.t+120};addLog(stamp(),`Du bist ${fmt(d)} km gefahren. Die Jäger wissen 2 Std. lang, wo du bist.`);toast('Gefahren: Die Jäger sehen dich 2 Std. lang.')}
-    setGps(gap?'GPS wieder da':`Zu schnell (${Math.round(v)} km/h): zählt nicht`,!gap);saveS();renderAll();return}
-  placeMe(to,true);
-  if(S.mode!=='play'){saveS();renderAll();return}
+  const v=h>0?d/h:999;
+  if(v>30){S.gpsLast=p;setGps(`Zu schnell (${Math.round(v)} km/h): zählt nicht`,true);saveS();return}
+  S.gpsLast=p;if(S.mode!=='play'){saveS();return}
   const bike=v>8,raw=bike?d*.5:d*(1+bonus('walk')),gain=Math.max(0,Math.min(raw,S.cfg.cap-S.dayGain));
   if(gain>0){S.me.km+=gain;S.dayGain+=gain}
   if(!bike){S.walked+=d;task('walk',d);const pp=Math.floor(S.walked/10);if(pp>S.walkPts){S.pts+=pp-S.walkPts;S.walkPts=pp;toast('+1 Punkt für 10 km zu Fuß')}}
   S.gpsKm=(S.gpsKm||0)+d;S.gpsXp=(S.gpsXp||0)+(bike?d/2:d);if(S.gpsXp>=1){addXP(Math.floor(S.gpsXp));S.gpsXp%=1}
   setGps(`${bike?'Rad':'Zu Fuß'} · ${Math.round(v)} km/h · heute +${fmt(S.dayGain)} km`);
-  renderAll();
+  renderStats();saveS();
 }
 function reach(){return Math.min(S.stamina,S.me.km)}
 function clampTarget(t){const p=planFor(t);return p&&!p.none?p.end:null}
@@ -1761,7 +1740,6 @@ function move(){
     const way=cutPoly(pts,cutL),p=way[way.length-1];
     S.me.x=p.x;S.me.y=p.y;S.me.km=Math.max(0,S.me.km-used);S.stamina=Math.max(0,S.stamina-used);
     way.slice(1).forEach(q=>S.trailMe.push([q.x,q.y])); anim=null;
-    if(S.real&&S.geo&&!S.geo.demo)S.off={x:S.me.x-S.real.x,y:S.me.y-S.real.y};
     addLog(stamp(),`Du ziehst ${fmt(cutL)} km nach ${dirName(Math.atan2(P1.y-P0.y,P1.x-P0.x))} (kostet ${fmt(used)} km).`);
     if(hitH) caughtMe(hitH,`Du bist ${hitH.name} direkt in die Arme gelaufen.`); else {if(prey)catchPrey(prey);makeHint();discover(false);loadOSM(false);loadTerrain(false)}
     renderAll();
@@ -1883,7 +1861,6 @@ function draw(){
       label(`${fmt(pl.len)} km · kostet ${fmt(pl.cost)}`,sx(t.x)+10,sy(t.y)-8,colors.me);}
   }
   drawCast(showBot);
-  if(S.real&&S.off&&Math.hypot(S.off.x,S.off.y)>0.05){const X=sx(S.real.x),Y=sy(S.real.y);ctx.beginPath();ctx.arc(X,Y,6,0,Math.PI*2);ctx.strokeStyle=colors.me;ctx.lineWidth=2;ctx.setLineDash([3,3]);ctx.stroke();ctx.setLineDash([]);label('echt',X+9,Y+4,colors.me)}
   ctx.beginPath();ctx.arc(sx(me.x),sy(me.y),4.5,0,Math.PI*2);ctx.fillStyle=colors.me;ctx.fill();ctx.strokeStyle=colors.panel;ctx.lineWidth=2;ctx.stroke();
   {const cs=charSprite(aniF,!!anim),k=view.kpp<ZNEAR?1:0.5;ctx.imageSmoothingEnabled=false;
    ctx.drawImage(cs,Math.round(sx(me.x)-16*k),Math.round(sy(me.y)-47*k),Math.round(cs.width*k),Math.round(cs.height*k))}
@@ -2067,7 +2044,7 @@ function renderDock(){
       <p>${msg}</p>${nextPlaceHTML()}${gpsL}
       <div class="btns">${night
         ?`<button class="act primary" data-a="sleep">Bis 07:00 vorspulen</button>`
-        :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>${S.geo&&!S.geo.demo?'Sprinten':'Ziehen'}</button><button class="act" data-a="wait"${anim?' disabled':''}>1 Std vorspulen<small>Testmodus</small></button>`}</div>
+        :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>Ziehen</button><button class="act" data-a="wait"${anim?' disabled':''}>1 Std vorspulen<small>Testmodus</small></button>`}</div>
       ${tasksHTML()}${rosterHTML()}
       <div class="sec">km sammeln<span class="test">Test ohne Laufen</span></div>
       <div class="btns">
@@ -2106,7 +2083,7 @@ const retheme=()=>{readColors();draw()};
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',retheme);
 new MutationObserver(retheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
-function fixS(){if(!S.daily)newDaily();if(!S.hunters)initCast();S.usedBy=S.usedBy||{};S.traps=S.traps||{};S.looted=S.looted||{};S.fresh=S.fresh||{};S.trace=S.trace||[];S.cfg={...CFG0,...S.cfg};syncBot()}
+function fixS(){if(!S.daily)newDaily();delete S.real;delete S.off;if(!S.hunters)initCast();S.usedBy=S.usedBy||{};S.traps=S.traps||{};S.looted=S.looted||{};S.fresh=S.fresh||{};S.trace=S.trace||[];S.cfg={...CFG0,...S.cfg};syncBot()}
 function begin(geo){startGeo=geo;$('#start').hidden=true;TER=null;newGame();loadTerrain(true);if(!geo.demo)startGps();renderAll();if(geo.demo)setGps('Testmodus ohne GPS')}
 $('#startGps').onclick=()=>{const m=$('#startMsg');if(!navigator.geolocation){m.textContent='Dein Browser kann keinen Standort liefern.';return}
   m.textContent='Suche deinen Standort …';
