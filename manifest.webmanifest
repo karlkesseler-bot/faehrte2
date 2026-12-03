@@ -1,0 +1,16 @@
+{
+  "name": "Fährte",
+  "short_name": "Fährte",
+  "description": "Ein Jäger ist hinter dir her. Echte Kilometer bringen dich weiter.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#eef0e6",
+  "theme_color": "#3f6b3a",
+  "lang": "de",
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable"}
+  ]
+}
