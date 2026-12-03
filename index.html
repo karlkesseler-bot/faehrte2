@@ -255,6 +255,11 @@ button.act.grow{border-style:dashed}
   .zoom{top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px))}
   .toast{bottom:calc(64px + env(safe-area-inset-bottom,0px))}
 }
+.roster{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 10px}
+.rc{position:relative;display:flex;flex-direction:column;min-width:86px;padding:4px 20px 4px 8px;border:1px solid var(--line);border-radius:6px;font-size:13px;line-height:1.25;background:var(--panel)}
+.rc i{position:absolute;top:7px;right:7px;width:8px;height:8px;border-radius:50%}
+.rc small{color:var(--muted);font-size:11px}
+.rc.me{border-color:var(--me);border-width:2px}.rc.hunt b{color:var(--hunter)}.rc.out{opacity:.5}.rc.out b{text-decoration:line-through}
 </style>
 
 <div class="app">
@@ -308,7 +313,7 @@ button.act.grow{border-style:dashed}
 <div class="start" id="start" hidden>
   <div class="start-card">
     <h1>Fährte</h1>
-    <p>Ein Jäger ist hinter dir her. Du startest genau dort, wo du gerade bist. Jeder echte Kilometer zu Fuß oder mit dem Rad gibt dir Kilometer im Spiel, mit denen du auf der Karte ausweichst.</p>
+    <p>Drei Jäger sind hinter dir und vier anderen Gejagten her. Wer erwischt wird, wechselt die Seite und jagt mit. Du startest genau dort, wo du gerade bist. Jeder echte Kilometer zu Fuß oder mit dem Rad gibt dir Kilometer im Spiel, mit denen du auf der Karte ausweichst.</p>
     <ul>
       <li>Zu Fuß zählt jeder Meter, mit dem Rad die Hälfte, ab 30 km/h nichts.</li>
       <li>Die km zählen, solange die App geöffnet ist.</li>
@@ -1029,10 +1034,10 @@ function bubbles(){
   const out=nearPois().map(p=>{const b={id:p.id,x:p.x,y:p.y,h:p.type==='shelter'?(p.sub==='church'?80:44):p.type==='tower'?64:24,acts:[]};
     if(p.type==='crate')b.acts.push({a:'poi',t:'Kiste öffnen',s:'Deckel bleibt offen'});
     else if(p.type==='tower')b.acts.push({a:'poi',t:'Turm besteigen',s:'1 Std. Entfernung zum Jäger'});
-    else{if(S.used[p.id]!==day)b.acts.push({a:'poi',t:'Verstecken',s:hideTxt(),off:inside||cl<1});
+    else{if(S.used[p.id]!==day&&S.side!=='hunter')b.acts.push({a:'poi',t:'Verstecken',s:hideTxt(),off:inside||cl<1});
       if(S.looted[p.id]!==day)b.acts.push({a:'loot',t:'Durchsuchen',s:'Tür bleibt offen'})}
     return b});
-  if(!inside)S.hideouts.filter(h=>h.used!==day&&Math.hypot(h.x-S.me.x,h.y-S.me.y)<=0.5)
+  if(!inside&&S.side!=='hunter')S.hideouts.filter(h=>h.used!==day&&Math.hypot(h.x-S.me.x,h.y-S.me.y)<=0.5)
     .forEach(h=>out.push({id:h.id,x:h.x,y:h.y,h:32,acts:[{a:'hide',t:'Versteck betreten',s:hideTxt(),off:cl<1}]}));
   return out;
 }
@@ -1066,7 +1071,7 @@ function newGame(){
      me:{x:0,y:0,km:3},bot:{...b,km:5},stamina:cfg.hourly+bonus('stamina'),dayGain:0,walked:0,walkPts:0,pts:2,
      target:null,trailMe:[[0,0]],trailBot:[[b.x,b.y]],hint:null,binoUntil:-1,decoy:0,inv:{bino:0,decoy:0,sprint:0},found:{},used:{},looted:{},fresh:{},trace:[],shelterUntil:-1,hideouts:[],fire:null,abil:{},
      log:[],result:null,toast:null};
-  addLog('Start','Du startest an deinem Ort. Ein Jäger ist 20–30 km entfernt aufgetaucht.');
+  initCast();addLog('Start',`Du und ${S.runners.length} weitere Gejagte seid hier in der Gegend. ${S.hunters.length} Jäger sind 15–30 km entfernt aufgetaucht.`);
   makeHint(); discover(true); fitView();
   loadOSM(true);
 }
@@ -1145,7 +1150,9 @@ function nearPois(){
 }
 function lootPoi(id){
   const p=nearPois().find(q=>q.id===id),day=dayOf(S.t);if(!p||p.type!=='shelter'||S.looted[id]===day)return;
-  S.looted[id]=day;S.trace.push({x:p.x,y:p.y,t:S.t,n:p.sub==='church'?'Kirche':'Hütte'});
+  S.looted[id]=day;
+  if(S.side==='hunter'){const r=liveRunners().find(q=>S.t<q.hideUntil&&dist(q,p)<0.2);if(r){catchPrey(r);renderAll();return}}
+  S.trace.push({x:p.x,y:p.y,t:S.t,n:p.sub==='church'?'Kirche':'Hütte'});
   const church=p.sub==='church',lines=[],empty=Math.random()<.12;let g=null;
   if(!empty){const r=Math.random();
     if(r<.4){if(church){const n=Math.random()<.4?2:1;S.pts+=n;lines.push(`+${n} ${n>1?'Punkte':'Punkt'}`)}else{S.me.km+=2;lines.push('+2 km')}}
@@ -1173,14 +1180,16 @@ function usePoi(id){
       if(!lines.length&&!g){P.tok+=1;lines.push('+1 Token')}
       lines.push('+5 EP')}
     else lines.push('Jemand war schneller da.','+1 EP');
+    if(S.traps[id]===dayOf(S.t)){delete S.traps[id];if(S.side==='runner'){S.alarm={until:S.t+120};lines.unshift('Eine Falle! Die Jäger wissen 2 Std. lang, wo du bist.');buzz([300,100,300])}}
     addLog(stamp(),empty?'Vorratskiste: leer.':`Vorratskiste: ${lines.join(', ')}${g?`, ${g.name} (${RAR[g.rar].label})`:''}.`);
     S.trace.push({x:p.x,y:p.y,t:S.t,n:'Kiste'});
     addXP(empty?1:5);openLoot(empty?'Die Kiste ist leer':'Vorratskiste geöffnet',lines,g);
   } else if(p.type==='shelter'){
+    if(S.side==='hunter'){delete S.used[id];toast('Als Jäger versteckst du dich nicht. Durchsuchen kannst du aber.');renderAll();return}
     const m=startCover(HIDE_MIN,false,p.sub);if(!m){delete S.used[id];renderAll();return}
     toast(`Du bist ${fmtH(m)} sicher. Der Jäger sucht dort, wo er dich zuletzt vermutet.`); addLog(stamp(),`Unterschlupf betreten (${fmtH(m)}).`);
   } else {
-    S.binoUntil=S.t+60+bonus('tower'); toast(`Ausblick: Der Jäger ist ${fmt(dist(S.me,S.bot))} km entfernt.`); addLog(stamp(),'Aussichtspunkt genutzt.');
+    S.binoUntil=S.t+60+bonus('tower'); toast(`Ausblick: ${foeTxt()}`); addLog(stamp(),'Aussichtspunkt genutzt.');
   }
   renderAll();
 }
@@ -1243,7 +1252,7 @@ function abilHTML(){
 }
 function useAbil(a){
   const day=dayOf(S.t);if(!hasAbility(a)||S.abil[a]===day||S.mode!=='play'||anim)return;S.abil[a]=day;
-  if(a==='faehrte'){S.binoUntil=Math.max(S.binoUntil,S.t+120);toast(`Fährtenlesen: Der Jäger ist ${fmt(dist(S.me,S.bot))} km entfernt.`)}
+  if(a==='faehrte'){S.binoUntil=Math.max(S.binoUntil,S.t+120);toast(`Fährtenlesen: ${foeTxt()}`)}
   else if(a==='atem'){S.stamina=Math.max(S.stamina,S.cfg.hourly+bonus('stamina'));toast('Zweiter Atem: volle Reichweite in dieser Stunde.')}
   else{const ps=poisNear(S.me.x,S.me.y,15).filter(p=>S.used[p.id]!==day),out=[];
     for(const [t,n] of [['crate','Kiste'],['shelter','Unterschlupf']]){const p=ps.filter(q=>q.type===t).sort((a,b)=>dist(S.me,a)-dist(S.me,b))[0];
@@ -1255,6 +1264,7 @@ function poiHTML(){const b=poiBtns(false);return b?`<div class="sec">Hier</div><
 function addLog(t,m){S.log.unshift({t,m})}
 function stamp(){return `T${dayOf(S.t)} ${hhmm(S.t)}`}
 function makeHint(){
+  syncBot();
   const a=Math.atan2(S.bot.y-S.me.y,S.bot.x-S.me.x)+rnd(-.26,.26);
   const old=S.hint;
   S.hint={ang:a};
@@ -1269,7 +1279,158 @@ function lose(at,msg){
   S.mode='over'; S.result='lose'; S.target=null;S.shelterUntil=-1;
   addLog(stamp(),msg||`Erwischt! Der Jäger war ${fmt(at)} km von dir entfernt.`);
 }
-function botTick(){
+
+/* ---------- Mehrere Jäger und Gejagte ---------- */
+const HKIND={hund:{name:'Spürhund',s:'schnell, wittert Spuren',sp:1.2,sense:8,trace:6},
+  faller:{name:'Fallensteller',s:'stellt Fallen an Kisten',sp:1,sense:8,trace:4},
+  spaeher:{name:'Späher',s:'sieht weit, läuft zielsicher',sp:1,sense:11,trace:4},
+  neu:{name:'Ehemals gejagt',s:'früher gejagt',sp:1,sense:8,trace:4}};
+const RUN_N=['Fuchs','Elster','Dachs','Wiesel'],RUN_COL=['#c8742a','#3f4a6b','#7a7a72','#8a4a8a'],HUNT_COL='#7a3a22';
+const note=m=>setTimeout(()=>toast(m),600);
+const buzz=p=>{try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}};
+const nearest=(o,list)=>list.reduce((a,b)=>dist(o,a)<=dist(o,b)?a:b);
+function initCast(){
+  S.side='runner';S.caught=0;S.alarm=null;S.usedBy={};S.traps={};S.lastWarn=0;
+  S.hunters=['hund','faller','spaeher'].map((k,i)=>{const a=rnd(0,Math.PI*2),r=rnd(15,30),x=Math.cos(a)*r,y=Math.sin(a)*r;
+    return {id:'h'+i,name:HKIND[k].name,kind:k,col:HUNT_COL,x,y,km:2,gear:0,xp:0,trail:[[x,y]]}});
+  S.runners=RUN_N.map((n,i)=>{const a=rnd(0,Math.PI*2),r=rnd(3,10);
+    return {id:'r'+i,name:n,col:RUN_COL[i],x:Math.cos(a)*r,y:Math.sin(a)*r,km:1,caught:null,hideUntil:-1,hides:{d:0,n:0}}});
+  syncBot();
+}
+function liveRunners(){return S.runners?S.runners.filter(r=>r.caught==null):[]}
+function syncBot(){
+  if(!S||!S.hunters)return;
+  let list=S.side==='hunter'?liveRunners():S.hunters;
+  if(!list.length)list=S.hunters;
+  if(list.length)S.bot=nearest(S.me,list);
+}
+function foeTxt(){syncBot();return `${S.side==='hunter'?`Die nächste Beute (${S.bot.name})`:S.bot.name} ist ${fmt(dist(S.me,S.bot))} km entfernt. Eine Weile siehst du alle auf der Karte.`}
+function hunterTarget(h){
+  const c=[];
+  if(S.side==='runner'&&S.mode==='play'){
+    const hidden=S.t<S.shelterUntil;
+    if(S.alarm&&S.t<S.alarm.until)c.push({x:S.me.x,y:S.me.y,exact:1,player:1});
+    else if(hidden){const L=S.lastSeen||S.me;c.push({x:L.x,y:L.y,player:1,hidden:1})}
+    else c.push({x:S.me.x,y:S.me.y,player:1,exact:(h.lock>S.t||S.fire)?1:0});
+  }
+  liveRunners().forEach(r=>{if(S.t<r.hideUntil)return;c.push({x:r.x,y:r.y,runner:r,exact:r.exposed>S.t?1:0})});
+  return c.length?nearest(h,c):null;
+}
+function hunterStep(h){
+  const c=S.cfg,K=HKIND[h.kind]||HKIND.neu,day=dayOf(S.t);
+  h.km+=c.botDay/16/6*(1+0.04*(day-1))*(1+0.06*h.gear)*K.sp;
+  const step=Math.min(c.hourly/6,h.km);if(step<0.01)return;
+  if(S.side==='runner'&&!(S.t<S.shelterUntil)&&!S.fire){
+    S.trace=S.trace.filter(q=>S.t-q.t<480);const clue=S.trace.find(q=>dist(h,q)<K.trace);
+    if(clue){S.trace=S.trace.filter(q=>q!==clue);h.lock=S.t+60;addLog(stamp(),`${h.name} hat an einer offenen ${clue.n} deine Spur gefunden.`);note(`${h.name} hat an einer offenen ${clue.n} deine Spur gefunden!`);buzz(200)}}
+  const T=hunterTarget(h);if(!T)return;
+  const d=dist(h,T),aT=Math.atan2(T.y-h.y,T.x-h.x);
+  let goal=T,noise=T.exact?0:d<3?.15:.4;if(h.kind==='spaeher')noise*=.5;
+  if(!T.exact&&d>K.sense){
+    const cr=poisNear(h.x,h.y,3).filter(p=>p.type==='crate'&&S.used[p.id]!==day&&S.traps[p.id]!==day&&(dist(h,p)<1||angDiff(Math.atan2(p.y-h.y,p.x-h.x),aT)<Math.PI/2));
+    if(cr.length){goal=nearest(h,cr);noise=0}}
+  let a,go;
+  if(T.hidden&&goal===T){a=d<0.8?rnd(0,Math.PI*2):aT+rnd(-.5,.5);go=d<0.8?step*.3:Math.min(step*.8,d)}
+  else{a=Math.atan2(goal.y-h.y,goal.x-h.x)+rnd(-noise,noise);go=Math.min(step,dist(h,goal))}
+  if(S.decoy>0&&T.player&&!T.exact)a+=rnd(Math.PI*.55,Math.PI*.95)*(Math.random()<.5?-1:1);
+  if(go<0.005)go=Math.min(step,0.05);
+  const B0={x:h.x,y:h.y},B1={x:h.x+Math.cos(a)*go,y:h.y+Math.sin(a)*go};
+  if(S.side==='runner'&&S.t<S.shelterUntil&&S.hideAt&&!S.searched&&segDist(B0,B1,S.hideAt).d<=0.6){
+    S.searched=true;const where={church:'die Kirche',hut:'die Hütte',own:'dein Versteck'}[S.hideAt.kind],ch=({church:.3,hut:.45,own:.2}[S.hideAt.kind]+0.03*h.gear)*(1-Math.min(.6,bonus('hide')/100));
+    if(Math.random()<ch){h.x=S.hideAt.x;h.y=S.hideAt.y;h.trail.push([h.x,h.y]);caughtMe(h,`${h.name} hat ${where} durchsucht und dich gefunden.`);return}
+    addLog(stamp(),`${h.name} hat ${where} durchsucht, dich aber nicht entdeckt.`);note(`Schritte draußen … ${h.name} hat ${where} durchsucht, dich aber nicht entdeckt.`)}
+  let best=null;
+  if(S.side==='runner'&&S.mode==='play'&&!(S.t<S.shelterUntil)){const hit=segDist(B0,B1,S.me);if(hit.d<=c.catchR)best={t:hit.t,me:1}}
+  liveRunners().forEach(r=>{const hit=segDist(B0,B1,r);
+    if(S.t<r.hideUntil){if(hit.d<=.6&&!r.searched){r.searched=1;if(Math.random()<.35+.03*h.gear&&(!best||hit.t<best.t))best={t:hit.t,r}}return}
+    if(hit.d<=c.catchR&&(!best||hit.t<best.t))best={t:hit.t,r}});
+  const fin=best?best.t:1,p=lerp(B0,B1,fin);h.x=p.x;h.y=p.y;h.km=Math.max(0,h.km-go*fin);h.trail.push([h.x,h.y]);
+  if(h.trail.length>500)h.trail.splice(0,h.trail.length-500);
+  if(best){if(best.me){caughtMe(h,`${h.name} hat dich erwischt.`);return}best.r.x=h.x;best.r.y=h.y;convert(best.r,h.name);h.xp+=3;return}
+  hunterLoot(h);
+}
+function hunterLoot(h){const day=dayOf(S.t);
+  for(const p of poisNear(h.x,h.y,0.35)){
+    if(p.type==='crate'&&S.used[p.id]!==day&&S.traps[p.id]!==day){
+      if(h.kind==='faller'&&Math.random()<.5){S.traps[p.id]=day;continue}
+      S.used[p.id]=day;S.usedBy[p.id]=h.name;h.xp++;
+      if(Math.random()<.35){h.gear++;addLog(stamp(),`${h.name} hat eine Kiste geplündert und Ausrüstung gefunden. Jetzt Stufe ${h.gear+1}.`)}}
+    else if(p.type==='shelter'&&S.looted[p.id]!==day&&Math.random()<.3){S.looted[p.id]=day;S.usedBy[p.id]=h.name;
+      if(Math.random()<.3){h.gear++;addLog(stamp(),`${h.name} hat ${p.sub==='church'?'eine Kirche':'eine Hütte'} durchsucht. Jetzt Stufe ${h.gear+1}.`)}}
+  }}
+function runnerStep(r){
+  const c=S.cfg,day=dayOf(S.t);
+  if(S.t<r.hideUntil)return;
+  r.km+=0.8/6;const step=Math.min(c.hourly/6,r.km);if(step<0.01)return;
+  const hs=S.hunters.concat(S.side==='hunter'&&S.mode==='play'?[S.me]:[]);
+  const nh=hs.length?nearest(r,hs):null,dn=nh?dist(r,nh):99;
+  if(dn<2.5){if(r.hides.d!==day)r.hides={d:day,n:0};
+    if(r.hides.n<2){const sh=poisNear(r.x,r.y,1).filter(p=>p.type==='shelter');if(sh.length){const s=nearest(r,sh);r.x=s.x;r.y=s.y;r.hides.n++;r.hideUntil=S.t+120;r.searched=0;return}}}
+  let a,go=step;
+  if(dn<6)a=Math.atan2(r.y-nh.y,r.x-nh.x)+rnd(-.5,.5);
+  else if(dist(r,S.me)>15)a=Math.atan2(S.me.y-r.y,S.me.x-r.x);
+  else{const cr=poisNear(r.x,r.y,3).filter(p=>p.type==='crate'&&S.used[p.id]!==day);
+    if(cr.length){const g=nearest(r,cr);a=Math.atan2(g.y-r.y,g.x-r.x);go=Math.min(step,Math.max(.02,dist(r,g)))}
+    else{r.wa=(r.wa==null?rnd(0,6.28):r.wa)+rnd(-.6,.6);a=r.wa}}
+  r.x+=Math.cos(a)*go;r.y+=Math.sin(a)*go;r.km=Math.max(0,r.km-go);
+  for(const p of poisNear(r.x,r.y,0.3))if(p.type==='crate'&&S.used[p.id]!==day){S.used[p.id]=day;S.usedBy[p.id]=r.name;r.gear=(r.gear||0)+(Math.random()<.3?1:0);
+    if(S.traps[p.id]===day){delete S.traps[p.id];r.exposed=S.t+120;addLog(stamp(),`${r.name} ist in eine Falle getappt.`)}}
+}
+function convert(r,by){
+  r.caught=S.t;
+  S.hunters.push({id:'h'+r.id,name:r.name,kind:'neu',col:r.col,x:r.x,y:r.y,km:0,gear:r.gear||0,xp:0,trail:[[r.x,r.y]]});
+  addLog(stamp(),`${r.name} wurde von ${by} erwischt und jagt jetzt mit.`);
+  if(by!=='dir'){note(`${r.name} wurde von ${by} erwischt und jagt jetzt mit!`);buzz(120)}
+  checkEnd();
+}
+function catchPrey(r){S.caught++;S.pts+=3;addXP(30);convert(r,'dir');toast(`Du hast ${r.name} erwischt! +3 Punkte. ${r.name} jagt jetzt mit dir.`);buzz([100,60,100])}
+function caughtMe(h,msg){
+  S.bot=h;S.target=null;S.shelterUntil=-1;S.fire=null;buzz([400,150,400]);
+  if(!liveRunners().length){lose(0,`Erwischt! ${msg} Du warst der letzte Gejagte.`);return}
+  S.side='hunter';S.caughtAt=S.t;S.caughtBy=h.name;S.decoy=0;S.alarm=null;
+  addLog(stamp(),`Erwischt! ${msg} Du wechselst die Seite und jagst jetzt mit.`);
+  const n=liveRunners().length;
+  setTimeout(()=>openLoot('Erwischt! Du bist jetzt Jäger',[msg,`Du wechselst die Seite. Fang die ${n} übrigen Gejagten.`,'Jeder Fang bringt 3 Punkte. Die Nadel zeigt jetzt zur nächsten Beute.'],null),300);
+  syncBot();
+}
+function checkEnd(){if(S.mode!=='play')return;const n=liveRunners().length;
+  if(S.side==='hunter'&&!n){S.mode='over';S.result='hwin';S.target=null;addLog(stamp(),`Alle Gejagten sind erwischt. Du hast ${S.caught} gefangen.`)}
+  else if(S.side==='runner'&&!n&&!S.lastWarn){S.lastWarn=1;addLog(stamp(),'Du bist der letzte Gejagte. Alle Jäger suchen jetzt dich.');note('Du bist der letzte Gejagte! Alle Jäger suchen jetzt dich.');buzz([200,100,200])}}
+function botsTick(){
+  if(S.decoy>0&&S.t%60===0)S.decoy--;
+  for(const h of S.hunters.slice()){hunterStep(h);if(S.mode!=='play')return}
+  for(const r of liveRunners())runnerStep(r);
+  if(S.alarm&&S.t>=S.alarm.until)S.alarm=null;
+  syncBot();checkEnd();
+}
+function npcSprite(kind,col){return sprite(`npc:${kind}:${col}`,()=>{const o={skin:'#e2b48c',hair:kind==='h'?'#3a2a1a':'#7a4a2a',jacket:col,pants:PANTS,shoes:'#3a2a1a'};
+  if(kind==='h'){o.hat='wide';o.hatCol='#4a5a32';o.hatBand='#7a3a22'}return drawChar(o,0,false)})}
+function drawCast(showE){
+  const k=view.kpp<ZNEAR?1:0.5,far=view.kpp>=ZFAR;ctx.imageSmoothingEnabled=false;
+  const put=(o,kind,col,lab,lc,ring)=>{const X=sx(o.x),Y=sy(o.y);if(X<-60||X>W+60||Y<-80||Y>H+60)return;
+    if(ring){ctx.beginPath();ctx.arc(X,Y,S.cfg.catchR/view.kpp,0,Math.PI*2);ctx.fillStyle=colors.hunter;ctx.globalAlpha=.15;ctx.fill();ctx.globalAlpha=1}
+    if(far){ctx.beginPath();ctx.arc(X,Y,4.5,0,Math.PI*2);ctx.fillStyle=col;ctx.fill();ctx.strokeStyle=lc;ctx.lineWidth=2;ctx.stroke()}
+    else{const cs=npcSprite(kind,col);ctx.drawImage(cs,Math.round(X-16*k),Math.round(Y-47*k),Math.round(cs.width*k),Math.round(cs.height*k))}
+    label(lab,X+(far?8:12*k+4),Y+4,lc)};
+  if(S.side==='runner'||showE)liveRunners().forEach(r=>put(r,'r',r.col,r.name+(S.t<r.hideUntil?' (versteckt)':''),colors.me));
+  if(S.side==='hunter'||showE)S.hunters.forEach(h=>put(h,'h',h.col,`${h.name} · ${h.gear+1}`,colors.hunter,S.result==='lose'&&h===S.bot));
+}
+function rosterHTML(){const L=liveRunners(),me=S.side==='runner';
+  const st=r=>r.caught!=null?`erwischt T${dayOf(r.caught)} ${hhmm(r.caught)}`:S.t<r.hideUntil?'versteckt':'unterwegs';
+  const run=(me?[`<span class="rc me"><b>Du</b><small>${S.t<S.shelterUntil?'versteckt':'unterwegs'}</small></span>`]:[])
+    .concat(S.runners.map(r=>`<span class="rc${r.caught!=null?' out':''}"><i style="background:${r.col}"></i><b>${r.name}</b><small>${st(r)}</small></span>`));
+  const hun=(me?[]:[`<span class="rc me hunt"><b>Du</b><small>${S.caught} gefangen</small></span>`])
+    .concat(S.hunters.map(h=>`<span class="rc hunt"><i style="background:${h.col}"></i><b>${h.name}</b><small>Stufe ${h.gear+1} · ${(HKIND[h.kind]||HKIND.neu).s}</small></span>`));
+  return `<div class="sec">Gejagte · ${L.length+(me?1:0)} übrig</div><div class="roster">${run.join('')}</div><div class="sec">Jäger · ${S.hunters.length+(me?0:1)}</div><div class="roster">${hun.join('')}</div>`}
+const RES={win:'Entkommen!',hwin:'Alle erwischt!',hlose:'Zeit abgelaufen',lose:'Erwischt.'};
+function resultHTML(){const r=S.result,n=liveRunners().length;
+  const t={win:`Du hast ${S.cfg.days} Tage überlebt. ${n?`Mit dir haben ${n} weitere Gejagte durchgehalten.`:'Am Ende warst du der letzte Gejagte.'}`,
+    hwin:`Die Jäger haben gewonnen. Nach deinem Seitenwechsel hast du ${S.caught} Gejagte gefangen.`,
+    hlose:`${n} Gejagte haben ${S.cfg.days} Tage durchgehalten. Du hast ${S.caught} gefangen.`,
+    lose:`${S.bot&&S.bot.name||'Ein Jäger'} hat dich an Tag ${dayOf(S.t)} um ${hhmm(S.t)} erwischt. Du warst der letzte Gejagte. Auf der Karte siehst du jetzt die Spuren der Jäger.`}[r]||'';
+  return `<div class="result ${r==='win'||r==='hwin'?'win':'lose'}">${RES[r]||'Ende'}</div><p>${t}</p>`}
+
+function botTickOld(){
   const c=S.cfg, B=S.bot;
   B.km+=c.botDay/16*(1+0.04*(dayOf(S.t)-1));
   const step=Math.min(c.hourly,B.km);
@@ -1298,26 +1459,25 @@ function skip(m){S.offset=(S.offset||0)+m*60000;tickClock()}
 function advance(mins){
   const end=S.t+mins; let changed=false;
   while(S.mode==='play'){
-    const next=(Math.floor(S.t/60)+1)*60;
+    const next=(Math.floor(S.t/10)+1)*10;
     if(next>end){S.t=end;break}
     S.t=next;
-    const h=hourOf(S.t);
-    if(h===7){
+    const full=S.t%60===0,h=hourOf(S.t);
+    if(full&&h===7){
       const d=dayOf(S.t);
-      if(d>S.cfg.days){S.mode='over';S.result='win';addLog(stamp(),`Du hast ${S.cfg.days} Tage überlebt.`);break}
-      S.pts+=1; S.dayGain=0; addLog(stamp(),`Tag ${d} beginnt. +1 Punkt fürs Überleben.`);
+      if(d>S.cfg.days){S.mode='over';S.result=S.side==='hunter'?'hlose':'win';addLog(stamp(),S.side==='hunter'?`Die Zeit ist um. ${liveRunners().length} Gejagte haben durchgehalten.`:`Du hast ${S.cfg.days} Tage überlebt.`);break}
+      S.pts+=1; S.dayGain=0; addLog(stamp(),`Tag ${d} beginnt. +1 Punkt.`);
       addXP(20);
-      if(d%3===1){const g=rollItem(1); if(g){addLog(stamp(),`Belohnung: ${g.name} (${RAR[g.rar].label}).`);setTimeout(()=>openLoot(`Belohnung für ${d-1} Tage`,['Du hast drei weitere Tage überlebt.','+20 EP'],g),300)}}
+      if(d%3===1){const g=rollItem(1); if(g){addLog(stamp(),`Belohnung: ${g.name} (${RAR[g.rar].label}).`);setTimeout(()=>openLoot(`Belohnung für ${d-1} Tage`,['Du hast drei weitere Tage durchgehalten.','+20 EP'],g),300)}}
     }
     if(!isNight(S.t)){
-      S.stamina=S.cfg.hourly+bonus('stamina');
-      botTick(); if(S.mode!=='play') break;
-      checkFire();
-      if(makeHint()) changed=true;
+      if(full)S.stamina=S.cfg.hourly+bonus('stamina');
+      botsTick(); if(S.mode!=='play') break;
+      if(full){checkFire(); if(makeHint()) changed=true;}
     }
   }
   if(S.mode==='play') checkFire();
-  if(changed) toast('Der Jäger hat die Richtung gewechselt.');
+  if(changed) toast(S.side==='hunter'?'Die Beute hat die Richtung gewechselt.':'Die Gefahr kommt jetzt aus einer anderen Richtung.');
   renderAll();
 }
 function collect(kind){
@@ -1360,7 +1520,9 @@ function move(){
   if(anim||S.mode!=='play'||!S.target||isNight(S.t)) return;
   const P0={x:S.me.x,y:S.me.y}, P1=clampTarget(S.target), used=dist(P0,P1);
   if(used<0.05) return;
-  const hit=segDist(P0,P1,S.bot), cut=hit.d<=S.cfg.catchR?hit.t:1;
+  let hit=segDist(P0,P1,S.bot), cut=1, prey=null;
+  if(S.side==='hunter'){for(const r of liveRunners()){if(S.t<r.hideUntil)continue;const h2=segDist(P0,P1,r);if(h2.d<=S.cfg.catchR&&h2.t<cut){cut=h2.t;prey=r}}}
+  else for(const h of S.hunters){const h2=segDist(P0,P1,h);if(h2.d<=S.cfg.catchR&&h2.t<cut){cut=h2.t;hit=h2;S.bot=h}}
   S.target=null;
   if(S.t<S.shelterUntil){S.shelterUntil=-1;addLog(stamp(),'Du verlässt dein Versteck.');
     if(hasAbility('spurlos')){S.decoy=Math.max(S.decoy,1);addLog(stamp(),'Spurlos: Der Jäger folgt einer falschen Fährte.')}}
@@ -1370,7 +1532,7 @@ function move(){
     S.me.x=p.x;S.me.y=p.y;S.me.km=Math.max(0,S.me.km-used*cut);S.stamina=Math.max(0,S.stamina-used*cut);
     S.trailMe.push([p.x,p.y]); anim=null;
     addLog(stamp(),`Du ziehst ${fmt(used*cut)} km nach ${dirName(Math.atan2(P1.y-P0.y,P1.x-P0.x))}.`);
-    if(cut<1) lose(hit.d); else {makeHint();discover(false);loadOSM(false)}
+    if(cut<1&&!prey) caughtMe(S.bot,`Du bist ${S.bot.name} direkt in die Arme gelaufen.`); else {if(prey)catchPrey(prey);makeHint();discover(false);loadOSM(false)}
     renderAll();
   };
   if(reduceMotion){finish();return}
@@ -1390,7 +1552,7 @@ function usePerk(k){
   const p=PERKS[k]; if(S.mode!=='play'||!S.inv[k]||anim) return;
   if(k==='sprint'&&isNight(S.t)) return;
   S.inv[k]--;
-  if(k==='bino'){S.binoUntil=S.t+60;toast(`Fernglas: Der Jäger ist ${fmt(dist(S.me,S.bot))} km entfernt.`)}
+  if(k==='bino'){S.binoUntil=S.t+60;toast(`Fernglas: ${foeTxt()}`)}
   if(k==='decoy'){S.decoy=3;toast('Falsche Fährte gelegt. Der Jäger läuft 3 Stunden in die Irre.')}
   if(k==='sprint'){S.stamina+=5;toast('Sprint: +5 km Reichweite in dieser Stunde.')}
   addLog(stamp(),`Eingesetzt: ${p.name}.`);
@@ -1475,8 +1637,8 @@ function draw(){
   const hx=sx(0),hy=sy(0); ctx.fillStyle=colors.ink; ctx.fillRect(hx-4,hy-4,8,8); label('Start',hx+8,hy+4,colors.ink);
   drawPois();
   const me=anim?lerp(anim.P0,anim.P1,Math.min(anim.p||0,anim.cut)):S.me;
-  const showBot=debug||S.mode==='over';
-  if(showBot){poly(S.trailBot);ctx.setLineDash([5,4]);ctx.strokeStyle=colors.hunter;ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([])}
+  const showBot=debug||S.mode==='over'||S.t<S.binoUntil;
+  if(debug||S.mode==='over')for(const h of S.hunters){poly(h.trail);ctx.setLineDash([5,4]);ctx.strokeStyle=colors.hunter;ctx.globalAlpha=.7;ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([]);ctx.globalAlpha=1}
   poly(anim?[...S.trailMe,[me.x,me.y]]:S.trailMe); ctx.strokeStyle=colors.me; ctx.lineWidth=2.5; ctx.lineJoin='round'; ctx.stroke();
   // Reichweite + Ziel
   if(S.mode==='play'&&!anim&&!isNight(S.t)&&reach()>0.05){
@@ -1487,11 +1649,7 @@ function draw(){
       ctx.beginPath();ctx.arc(sx(t.x),sy(t.y),6,0,Math.PI*2);ctx.fillStyle=colors.panel;ctx.fill();ctx.strokeStyle=colors.me;ctx.lineWidth=2.5;ctx.stroke();
       label(`${fmt(dist(me,t))} km`,sx(t.x)+10,sy(t.y)-8,colors.me);}
   }
-  if(showBot){
-    if(S.result==='lose'){ctx.beginPath();ctx.arc(sx(S.bot.x),sy(S.bot.y),S.cfg.catchR/view.kpp,0,Math.PI*2);ctx.fillStyle=colors.hunter;ctx.globalAlpha=.15;ctx.fill();ctx.globalAlpha=1}
-    const bx=sx(S.bot.x),by=sy(S.bot.y);ctx.beginPath();ctx.moveTo(bx,by-8);ctx.lineTo(bx+8,by);ctx.lineTo(bx,by+8);ctx.lineTo(bx-8,by);ctx.closePath();
-    ctx.fillStyle=colors.hunter;ctx.fill();ctx.strokeStyle=colors.panel;ctx.lineWidth=2;ctx.stroke();label('Jäger',bx+11,by+4,colors.hunter);
-  }
+  drawCast(showBot);
   ctx.beginPath();ctx.arc(sx(me.x),sy(me.y),4.5,0,Math.PI*2);ctx.fillStyle=colors.me;ctx.fill();ctx.strokeStyle=colors.panel;ctx.lineWidth=2;ctx.stroke();
   {const cs=charSprite(aniF,!!anim),k=view.kpp<ZNEAR?1:0.5;ctx.imageSmoothingEnabled=false;
    ctx.drawImage(cs,Math.round(sx(me.x)-16*k),Math.round(sy(me.y)-47*k),Math.round(cs.width*k),Math.round(cs.height*k))}
@@ -1579,8 +1737,8 @@ function renderStats(){
   $('#clock').innerHTML=`<b>Tag ${Math.min(dayOf(S.t),S.cfg.days)} / ${S.cfg.days}</b> · ${hhmm(S.t)}`;
   $('#night').hidden=!(S.mode==='play'&&isNight(S.t));
   const warnR=S.cfg.danger+bonus('warn');
-  const near=S.mode==='play'&&dist(S.me,S.bot)<=warnR;
-  if(near&&!wasNear) toast(`Achtung: Der Jäger ist weniger als ${fmt(warnR,0)} km entfernt!`);
+  syncBot();const near=S.mode==='play'&&S.side!=='hunter'&&dist(S.me,S.bot)<=warnR;
+  if(near&&!wasNear){toast(`Achtung: ${S.bot.name} ist weniger als ${fmt(warnR,0)} km entfernt!`);buzz([300,120,300])}
   wasNear=near;
   $('#map').classList.toggle('danger',near); $('#siren').hidden=!near;
   const cp=$('#compass'); cp.hidden=S.mode!=='play'||!S.hint||near;
@@ -1590,8 +1748,8 @@ function renderStats(){
     target=prev+((((target-prev)%360)+540)%360-180); needleDeg=target;
     const n=$('#needle'); n.style.transform=`rotate(${target}deg)`;
     const bino=S.t<S.binoUntil?`<br>${fmt(dist(S.me,S.bot))} km`:'';
-    $('#cLabel').innerHTML=dirName(S.hint.ang)+bino+(S.t<S.shelterUntil?'<br><span class="safe">versteckt</span>':S.fire?'<br><span class="warn">sichtbar</span>':'');
-    cp.setAttribute('aria-label',`Jäger Richtung ${dirName(S.hint.ang)}`);
+    $('#cLabel').innerHTML=dirName(S.hint.ang)+bino+(S.side==='hunter'?'<br>Beute':'')+(S.t<S.shelterUntil?'<br><span class="safe">versteckt</span>':S.fire?'<br><span class="warn">sichtbar</span>':'');
+    cp.setAttribute('aria-label',`${S.side==='hunter'?'Nächste Beute':'Nächster Jäger'} Richtung ${dirName(S.hint.ang)}`);
   }
 }
 let needleDeg=0, wasNear=false;
@@ -1647,8 +1805,8 @@ function renderLS(){
       ?`<button class="act primary" data-a="sleep">Bis 07:00 vorspulen</button>`
       :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>Ziehen</button><button class="act" data-a="wait"${anim?' disabled':''}>+1 Std (Test)</button><button class="act" data-a="walk"${anim?' disabled':''} title="Testmodus">Gehen +2</button><button class="act" data-a="bike"${anim?' disabled':''} title="Testmodus">Rad +3</button>`);
   } else {
-    const win=S.result==='win';
-    bar.innerHTML=`<span class="bmsg ${win?'win':'lose'}">${win?'Entkommen!':'Erwischt.'}</span><button class="act ${win?'primary':'danger'}" data-a="new">Neues Spiel</button>`;
+    const win=S.result==='win'||S.result==='hwin';
+    bar.innerHTML=`<span class="bmsg ${win?'win':'lose'}">${RES[S.result]||'Ende'}</span><button class="act ${win?'primary':'danger'}" data-a="new">Neues Spiel</button>`;
   }
   if(sheet){
     const title={shop:'Shop & Bauen',bag:'Rucksack',menu:'Protokoll & Regeln'}[sheet];
@@ -1667,14 +1825,15 @@ function renderDock(){
     else if(anim) msg='Du bist unterwegs …';
     else if(reach()<0.05) msg=S.me.km<0.05?'Keine km mehr. Geh raus und sammle neue.':'Ausdauer für diese Stunde verbraucht. Ab der nächsten vollen Stunde geht es weiter.';
     else if(t) msg=`Ziel: <strong>${fmt(dist(S.me,t))} km nach ${dirName(Math.atan2(t.y-S.me.y,t.x-S.me.x))}</strong>`;
-    else msg=`Tippe auf die Karte, um auszuweichen. Bis zu ${fmt(reach())} km möglich. Der Jäger zieht jede volle Stunde.`;
+    else msg=`Tippe auf die Karte, um ${S.side==='hunter'?'die Gejagten zu verfolgen':'auszuweichen'}. Bis zu ${fmt(reach())} km möglich. Die Jäger sind ständig unterwegs.`;
     const toNext=60-S.t%60;
     const gpsL=`<p class="${'gps'+(gpsMsg.startsWith('GPS ni')||gpsMsg.startsWith('Zu schnell')||gpsMsg.startsWith('Kein')||gpsMsg.startsWith('Orte konnten')?' bad':' ok')}" id="gpsLine">${esc(gpsMsg||(S.geo&&S.geo.demo?'Testmodus ohne GPS':'Warte auf GPS …'))}</p>`;
-    h=`<div class="dock-head"><b>${night?'Nachtruhe':S.t<S.shelterUntil?`Versteckt bis ${hhmm(S.shelterUntil)}`:S.fire?`Am Lagerfeuer bis ${hhmm(S.fire.until)}`:'Unterwegs'}</b><span>${night?'Weiter um 07:00':`Nächster Jäger-Zug in ${toNext} min · Verstecke heute noch ${coverLeft()}×`}</span></div>
+    h=`<div class="dock-head"><b>${night?'Nachtruhe':S.t<S.shelterUntil?`Versteckt bis ${hhmm(S.shelterUntil)}`:S.fire?`Am Lagerfeuer bis ${hhmm(S.fire.until)}`:S.side==='hunter'?'Auf der Jagd':'Unterwegs'}</b><span>${night?'Weiter um 07:00':`${S.side==='hunter'?`Du jagst · ${S.caught} gefangen`:`Verstecke heute noch ${coverLeft()}×`}`}</span></div>
       <p>${msg}</p>${gpsL}
       <div class="btns">${night
         ?`<button class="act primary" data-a="sleep">Bis 07:00 vorspulen</button>`
         :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>Ziehen</button><button class="act" data-a="wait"${anim?' disabled':''}>1 Std vorspulen<small>Testmodus</small></button>`}</div>
+      ${rosterHTML()}
       <div class="sec">km sammeln<span class="test">Test ohne Laufen</span></div>
       <div class="btns">
         <button class="act" data-a="walk"${night||anim?' disabled':''}>Spaziergang 2 km<small>+2 km · dauert 30 min</small></button>
@@ -1682,9 +1841,8 @@ function renderDock(){
       </div>
       ${shopHTML()}${buildHTML()}${bagHTML()}${abilHTML()}`;
   } else {
-    const win=S.result==='win';
-    h=`<div class="result ${win?'win':'lose'}">${win?'Entkommen!':'Erwischt.'}</div>
-      <p>${win?`Du hast ${S.cfg.days} Tage überlebt. Der Jäger war am Ende ${fmt(dist(S.me,S.bot))} km entfernt.`:`Der Jäger hat dich an Tag ${dayOf(S.t)} um ${hhmm(S.t)} erwischt. Auf der Karte siehst du jetzt seine Spur.`}</p>
+    const win=S.result==='win'||S.result==='hwin';
+    h=resultHTML()+`
       <div class="btns"><button class="act ${win?'primary':'danger'}" data-a="new">Neues Spiel</button></div>`;
   }
   d.innerHTML=h+extras();
@@ -1713,7 +1871,7 @@ const retheme=()=>{readColors();draw()};
 matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change',retheme);
 new MutationObserver(retheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
-function fixS(){S.looted=S.looted||{};S.fresh=S.fresh||{};S.trace=S.trace||[];S.cfg={...CFG0,...S.cfg}}
+function fixS(){if(!S.hunters)initCast();S.usedBy=S.usedBy||{};S.traps=S.traps||{};S.looted=S.looted||{};S.fresh=S.fresh||{};S.trace=S.trace||[];S.cfg={...CFG0,...S.cfg};syncBot()}
 function begin(geo){startGeo=geo;$('#start').hidden=true;newGame();if(!geo.demo)startGps();renderAll();if(geo.demo)setGps('Testmodus ohne GPS')}
 $('#startGps').onclick=()=>{const m=$('#startMsg');if(!navigator.geolocation){m.textContent='Dein Browser kann keinen Standort liefern.';return}
   m.textContent='Suche deinen Standort …';

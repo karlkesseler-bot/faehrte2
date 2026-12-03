@@ -1,6 +1,6 @@
 # Fährte
 
-Ortsbasiertes Verfolgungsspiel: Ein Jäger ist hinter dir her. Echte Kilometer zu Fuß oder mit dem Rad werden zu Spiel-Kilometern, mit denen du auf der Karte ausweichst.
+Ortsbasiertes Verfolgungsspiel: Drei Jäger sind hinter dir und vier anderen Gejagten her. Wer erwischt wird, wechselt die Seite und jagt mit. Die Jäger plündern Kisten und werden dadurch stärker. Echte Kilometer zu Fuß oder mit dem Rad werden zu Spiel-Kilometern.
 
 **Spielen:** https://karlkesseler-bot.github.io/faehrte2/
 
