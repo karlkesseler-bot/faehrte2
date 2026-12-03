@@ -268,6 +268,12 @@ button.act.grow{border-style:dashed}
 .mseg{flex:none;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--line);border-radius:8px;overflow:hidden;margin:8px 0 4px}
 .mseg button{font:inherit;font-weight:600;font-size:14px;padding:9px 6px;background:var(--panel);color:var(--ink);border:0;cursor:pointer}
 .mseg button+button{border-left:1px solid var(--line)}.mseg button.on{background:var(--me);color:var(--on-accent)}
+.opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.opts .opt{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;padding:9px 10px}
+.opts .opt b{font-size:15px}.opts .opt small{font-size:12px;line-height:1.3;opacity:.85}
+.opt.road{border-color:var(--me);border-width:2px}.opt.free{border-color:var(--gold);border-width:2px;border-style:dashed}
+.bar .opt.road{background:var(--me);color:var(--on-accent)}
+@media (max-width:360px){.opts{grid-template-columns:1fr}}
 </style>
 
 <div class="app">
@@ -1370,21 +1376,21 @@ function saveTer(){if(!TER)return;const G=TER.g;
 function restoreTer(){try{const d=JSON.parse(localStorage.getItem('faehrte-ter-2'));if(!d||!d.g||!S.geo||d.lat0!==S.geo.lat0||d.lon0!==S.geo.lon0)return;
   const f32=s=>new Float32Array(b64d(s).buffer),i32=s=>new Int32Array(b64d(s).buffer);
   TER={x0:d.x0,y0:d.y0,n:d.n,cell:d.cell,c:b64d(d.c),sl:b64d(d.sl),elev:d.elev,g:{x:f32(d.g.x),y:f32(d.g.y),ea:i32(d.g.ea),eb:i32(d.g.eb),ef:b64d(d.g.ef)}};
-  graphIndex(TER);terFactors(TER);snapC.clear()}catch(e){TER=null}}
+  graphIndex(TER);terFactors(TER);snapC.clear();terState='ok'}catch(e){TER=null}}
 async function loadTerrain(force){
   if(!S||!S.geo||terBusy)return;
   if(!force&&TER){const cx=TER.x0+TER.n*TER.cell/2,cy=TER.y0+TER.n*TER.cell/2;if(Math.max(Math.abs(S.me.x-cx),Math.abs(S.me.y-cy))<TG.half-1.5)return}
-  terBusy=true;const n=Math.round(2*TG.half/TG.cell),x0=S.me.x-TG.half,y0=S.me.y-TG.half,sw=toLL(x0,y0),ne=toLL(x0+2*TG.half,y0+2*TG.half);
+  terBusy=true;terState='load';setGps('Lade Straßen und Gelände …');planC=null;const n=Math.round(2*TG.half/TG.cell),x0=S.me.x-TG.half,y0=S.me.y-TG.half,sw=toLL(x0,y0),ne=toLL(x0+2*TG.half,y0+2*TG.half);
   const bb=`(${sw.lat.toFixed(5)},${sw.lon.toFixed(5)},${ne.lat.toFixed(5)},${ne.lon.toFixed(5)})`;
   const q=`[out:json][timeout:60];(way["highway"]["highway"!~"^(proposed|construction|platform|corridor|elevator|bus_stop|raceway)$"]["footway"!~"^(sidewalk|crossing)$"]${bb};way["landuse"~"^(forest|farmland|meadow|grass|orchard|vineyard|residential|industrial|commercial|retail|farmyard|allotments|village_green)$"]${bb};way["natural"~"^(wood|scrub|heath|grassland|wetland|water)$"]${bb};way["leisure"="park"]${bb};way["waterway"~"^(river|canal|riverbank|stream|ditch)$"]${bb};way["water"]${bb};way["railway"~"^(rail|light_rail|narrow_gauge)$"]${bb};node["railway"~"^(level_crossing|crossing)$"]${bb};rel["natural"~"^(water|wood|wetland)$"]${bb};rel["landuse"~"^(forest|farmland|meadow)$"]${bb};rel["waterway"="riverbank"]${bb};);out geom qt;`;
   for(const url of OVERPASS){
     try{const ctl=new AbortController(),tm=setTimeout(()=>ctl.abort(),70000);
       const r=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'},signal:ctl.signal});clearTimeout(tm);
       if(!r.ok)continue;const js=await r.json();
-      TER=rasterize(js,x0,y0,n);snapC.clear();planC=null;saveTer();terBusy=false;renderAll();
+      TER=rasterize(js,x0,y0,n);snapC.clear();planC=null;saveTer();terBusy=false;terState='ok';setGps(`Straßen geladen (${TER.g?TER.g.x.length:0} Wegpunkte)`);renderAll();
       loadElev(TER);return}catch(e){}
   }
-  terBusy=false;
+  terBusy=false;terState=TER?'ok':'fail';planC=null;if(!TER)setGps('Straßen konnten nicht geladen werden',true);renderAll();
 }
 function loadElev(T){
   const z=12,N=256*2**z,px=ll=>({x:(ll.lon+180)/360*N,y:(1-Math.log(Math.tan(ll.lat*Math.PI/180)+1/Math.cos(ll.lat*Math.PI/180))/Math.PI)/2*N});
@@ -1445,18 +1451,23 @@ function travel(o,goal,budget,far){
   return{pts,len:polyLen(pts),used};
 }
 // Dein Weg zum angetippten Ziel
-function planFor(t){
-  const mode=S.moveMode||'road',budget=reach(),key=[t.x,t.y,S.me.x,S.me.y,budget,!!TER,TER&&TER.elev,mode].join();if(planC&&planC.key===key)return planC;
-  let r=null;if(TER)r=mode==='road'&&TER.g?roadRoute(S.me,t):route(S.me,t);
-  if(r&&r.none)return planC={key,none:1,mode};
+function planFor(t,mode){
+  mode=mode||S.moveMode||'road';const budget=reach(),key=[t.x,t.y,S.me.x,S.me.y,budget,!!TER,TER&&TER.elev,terState].join();
+  if(!planC)planC={};const pc=planC[mode];if(pc&&pc.key===key)return pc;
+  const done=o=>(planC[mode]={key,mode,...o});
+  let r=null;
+  if(mode==='road'){if(!TER||!TER.g)return done({none:1,why:terState==='fail'||terState==='idle'&&!TER?'nodata':'load'});r=roadRoute(S.me,t);}
+  else if(TER)r=route(S.me,t);
+  if(r&&r.none)return done({none:1});
   const full=r?r.pts:[{x:S.me.x,y:S.me.y},{x:t.x,y:t.y}],fs=r&&r.fs;
-  const pts=[full[0]],parts={road:0,off:0};let cost=0,ok=true;
-  for(let i=1;i<full.length;i++){const a=pts[pts.length-1],b=full[i],L=dist(a,b),f=fs?fs[i-1]:null,c=f!=null?L*f:segCost(a,b);
+  const pts=[full[0]],parts={road:0,off:0},cls={};let cost=0,ok=true;
+  for(let i=1;i<full.length;i++){const a=pts[pts.length-1],b=full[i],L=dist(a,b),f=fs?fs[i-1]:null,c=f!=null?L*f:TER?segCost(a,b):L*1.3;
     const cl=f==null?terC(lerp(a,b,.5)):-1,onRoad=f!=null?f<=1:(cl===1||cl===2);
-    if(!isFinite(c))return planC={key,none:1,mode};
-    if(cost+c>budget){const fr=c?(budget-cost)/c:0;pts.push(lerp(a,b,fr));if(onRoad)parts.road+=L*fr;else parts.off+=L*fr;cost=budget;ok=false;break}
-    cost+=c;pts.push(b);if(onRoad)parts.road+=L;else parts.off+=L}
-  return planC={key,pts,len:polyLen(pts),cost,end:pts[pts.length-1],full:ok,parts,mode};
+    if(!isFinite(c))return done({none:1});
+    const take=fr=>{if(onRoad)parts.road+=L*fr;else parts.off+=L*fr;if(cl>=0)cls[cl]=(cls[cl]||0)+L*fr};
+    if(cost+c>budget){const fr=c?(budget-cost)/c:0;pts.push(lerp(a,b,fr));take(fr);cost=budget;ok=false;break}
+    cost+=c;pts.push(b);take(1)}
+  return done({pts,len:polyLen(pts),cost,end:pts[pts.length-1],full:ok,parts,cls});
 }
 function snapPoi(p){if(!TER)return p;let s=snapC.get(p.id);if(s)return s;s=p;const T=TER,k0=tIdx(T,p.x,p.y);
   if(k0>=0){const i0=k0%T.n,j0=(k0/T.n)|0;let best=null,bd=1e9;
@@ -1554,6 +1565,35 @@ function roadRoute(A,B){const T=TER,G=T&&T.g;if(!G||!G.head||!G.x.length)return 
 }
 function modeHTML(){if(S.mode!=='play'||isNight(S.t))return '';const m=S.moveMode||'road';
   return `<div class="mseg" role="group" aria-label="Wie willst du ziehen?"><button data-a="mode" data-v="road" class="${m==='road'?'on':''}" aria-pressed="${m==='road'}">Straßen und Wege</button><button data-a="mode" data-v="free" class="${m==='free'?'on':''}" aria-pressed="${m==='free'}">Querfeldein</button></div>`}
+
+
+/* ---------- Zwei Wege zur Wahl ---------- */
+let terState='idle';
+const TCLS_TXT={0:'offenes Gelände',3:'Wiese',4:'Acker',5:'Wald',6:'Sumpf',7:'bebaut',9:'Bach'};
+function terHint(){return terState==='load'?'Straßen und Gelände werden geladen …':terState==='fail'?'Straßen konnten nicht geladen werden. Es geht nur querfeldein (geschätzt).':''}
+function optInfo(m){const p=planFor(S.target,m);
+  if(p.none)return{p,off:1,sub:p.why==='load'?'Straßen werden noch geladen …':p.why==='nodata'?'Keine Straßendaten':m==='road'?'Kein Straßenweg dorthin':'Kein Durchkommen (Fluss, Autobahn, Gleise)'};
+  let sub=`${fmt(p.len)} km Weg · kostet ${fmt(p.cost)} km`;
+  if(m==='free'){const cl=Object.entries(p.cls||{}).filter(([c,L])=>TCLS_TXT[c]&&L>0.05).sort((a,b)=>b[1]-a[1]).slice(0,2).map(([c])=>`${TCLS_TXT[c]} ×${String(TF[c]).replace('.',',')}`);
+    if(!TER)cl.push('Gelände geschätzt ×1,3');if(cl.length)sub+=` · ${cl.join(', ')}`}
+  else sub+=' · ohne Malus';
+  if(!p.full)sub+=' · reicht nur bis zur Markierung';
+  return{p,off:anim||p.len<0.05,sub}}
+function optsHTML(){if(!S.target||S.mode!=='play'||isNight(S.t))return '';
+  const r=optInfo('road'),f=optInfo('free');
+  return `<div class="opts"><button class="act opt road" data-a="go" data-v="road"${r.off?' disabled':''}><b>Über Straßen und Wege</b><small>${r.sub}</small></button>
+    <button class="act opt free" data-a="go" data-v="free"${f.off?' disabled':''}><b>Querfeldein</b><small>${f.sub}</small></button></div>`}
+function optsCompact(){const r=optInfo('road'),f=optInfo('free');
+  return `<button class="act opt road" data-a="go" data-v="road"${r.off?' disabled':''}>Straße ${r.p.none?'–':fmt(r.p.len)+' km'}</button><button class="act opt free" data-a="go" data-v="free"${f.off?' disabled':''}>Querfeldein ${f.p.none?'–':`${fmt(f.p.len)} km (${fmt(f.p.cost)})`}</button>`}
+function drawPlans(me){
+  if(!S.target)return;const X=sx(S.target.x),Y=sy(S.target.y);let ly=0;
+  for(const m of ['free','road']){const p=planFor(S.target,m);if(p.none||!p.pts)continue;const col=m==='road'?colors.me:colors.gold;
+    poly(p.pts.map(q=>[q.x,q.y]));if(m==='free')ctx.setLineDash([7,5]);ctx.strokeStyle=colors.panel;ctx.lineWidth=m==='road'?6:5;ctx.globalAlpha=.8;ctx.stroke();ctx.globalAlpha=1;
+    ctx.strokeStyle=col;ctx.lineWidth=m==='road'?3.5:3;ctx.stroke();ctx.setLineDash([]);
+    const e=p.end;ctx.beginPath();ctx.arc(sx(e.x),sy(e.y),5,0,Math.PI*2);ctx.fillStyle=colors.panel;ctx.fill();ctx.strokeStyle=col;ctx.lineWidth=2.5;ctx.stroke();
+    label(m==='road'?`Straße ${fmt(p.len)} km`:`Querfeldein ${fmt(p.len)} km · kostet ${fmt(p.cost)}`,X+12,Y-10+ly,col);ly+=16}
+  ctx.strokeStyle=colors.ink;ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(X-7,Y);ctx.lineTo(X+7,Y);ctx.moveTo(X,Y-7);ctx.lineTo(X,Y+7);ctx.stroke();
+}
 
 /* ---------- Mehrere Jäger und Gejagte ---------- */
 const HKIND={hund:{name:'Spürhund',s:'schnell, wittert Spuren',sp:1.2,sense:8,trace:6},
@@ -1788,9 +1828,9 @@ function onPos(pos){
 }
 function reach(){return Math.min(S.stamina,S.me.km)}
 function clampTarget(t){const p=planFor(t);return p&&!p.none?p.end:null}
-function move(){
+function move(mode){
   if(anim||S.mode!=='play'||!S.target||isNight(S.t)) return;
-  const pl=planFor(S.target);if(!pl||pl.none||pl.len<0.05)return;
+  const pl=planFor(S.target,mode);if(!pl||pl.none||pl.len<0.05)return;
   const pts=pl.pts;let cutL=pl.len,prey=null,hitH=null;
   if(S.side==='hunter'){for(const r of liveRunners()){if(S.t<r.hideUntil)continue;const h=polyHit(pts,r,S.cfg.catchR);if(h&&h.at<cutL){cutL=h.at;prey=r}}}
   else for(const hu of S.hunters){const h=polyHit(pts,hu,S.cfg.catchR);if(h&&h.at<cutL){cutL=h.at;hitH=hu}}
@@ -1917,12 +1957,7 @@ function draw(){
   if(S.mode==='play'&&!anim&&!isNight(S.t)&&reach()>0.05){
     ctx.beginPath();ctx.arc(sx(me.x),sy(me.y),reach()/view.kpp,0,Math.PI*2);
     ctx.fillStyle=colors.me;ctx.globalAlpha=.08;ctx.fill();ctx.globalAlpha=.7;ctx.strokeStyle=colors.me;ctx.lineWidth=1.5;ctx.stroke();ctx.globalAlpha=1;
-    const pl=S.target?planFor(S.target):null;
-    if(pl&&pl.none){const X=sx(S.target.x),Y=sy(S.target.y);ctx.strokeStyle=colors.hunter;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(X-6,Y-6);ctx.lineTo(X+6,Y+6);ctx.moveTo(X+6,Y-6);ctx.lineTo(X-6,Y+6);ctx.stroke();label('kein Weg',X+10,Y-8,colors.hunter)}
-    if(pl&&!pl.none){const t=pl.end;
-      poly(pl.pts.map(q=>[q.x,q.y]));ctx.setLineDash([6,4]);ctx.strokeStyle=colors.me;ctx.lineWidth=2;ctx.stroke();ctx.setLineDash([]);
-      ctx.beginPath();ctx.arc(sx(t.x),sy(t.y),6,0,Math.PI*2);ctx.fillStyle=colors.panel;ctx.fill();ctx.strokeStyle=colors.me;ctx.lineWidth=2.5;ctx.stroke();
-      label(`${fmt(pl.len)} km · kostet ${fmt(pl.cost)}`,sx(t.x)+10,sy(t.y)-8,colors.me);}
+    drawPlans(me);
   }
   drawCast(showBot);
   ctx.beginPath();ctx.arc(sx(me.x),sy(me.y),4.5,0,Math.PI*2);ctx.fillStyle=colors.me;ctx.fill();ctx.strokeStyle=colors.panel;ctx.lineWidth=2;ctx.stroke();
@@ -2076,10 +2111,10 @@ function renderLS(){
   hud.innerHTML=`<b>Tag ${Math.min(dayOf(S.t),S.cfg.days)}/${S.cfg.days}</b><span>${hhmm(S.t)}</span><span class="me">${fmt(S.me.km)} km</span><span>Std ${night?'Ruhe':fmt(reach())}</span><span class="gold">${S.pts} P</span>`;
   if(S.mode==='play'){
     const t=S.target?clampTarget(S.target):null;
-    const msg=night?'Nachtruhe bis 07:00':anim?'Unterwegs …':t?`${fmt(dist(S.me,t))} km nach ${dirName(Math.atan2(t.y-S.me.y,t.x-S.me.x))}`:reach()>0.05?`Ziel antippen · max. ${fmt(reach())} km`:'Keine Reichweite';
+    const msg=night?'Nachtruhe bis 07:00':anim?'Unterwegs …':S.target?'':terState==='load'?'Straßen laden …':reach()>0.05?`Ziel antippen · max. ${fmt(reach())} km`:'Keine Reichweite';
     bar.innerHTML=`<span class="bmsg">${msg}</span>`+(night
       ?`<button class="act primary" data-a="sleep">Bis 07:00 vorspulen</button>`
-      :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>Ziehen</button><button class="act" data-a="wait"${anim?' disabled':''}>+1 Std (Test)</button><button class="act" data-a="walk"${anim?' disabled':''} title="Testmodus">Gehen +2</button><button class="act" data-a="bike"${anim?' disabled':''} title="Testmodus">Rad +3</button>`);
+      :`${S.target?optsCompact():''}<button class="act" data-a="wait"${anim?' disabled':''}>+1 Std (Test)</button><button class="act" data-a="walk"${anim?' disabled':''} title="Testmodus">Gehen +2</button><button class="act" data-a="bike"${anim?' disabled':''} title="Testmodus">Rad +3</button>`);
   } else {
     const win=S.result==='win'||S.result==='hwin';
     bar.innerHTML=`<span class="bmsg ${win?'win':'lose'}">${RES[S.result]||'Ende'}</span><button class="act ${win?'primary':'danger'}" data-a="new">Neues Spiel</button>`;
@@ -2100,15 +2135,15 @@ function renderDock(){
     if(night) msg='Nachtruhe von 23 bis 7 Uhr. Niemand bewegt sich. Deine echten km zählen trotzdem.';
     else if(anim) msg='Du bist unterwegs …';
     else if(reach()<0.05) msg=S.me.km<0.05?'Keine km mehr. Geh raus und sammle neue.':'Ausdauer für diese Stunde verbraucht. Ab der nächsten vollen Stunde geht es weiter.';
-    else if(S.target) msg=planMsg();
+    else if(S.target) msg=`Wie willst du dorthin? Ziel: ${dirName(Math.atan2(S.target.y-S.me.y,S.target.x-S.me.x))}, Luftlinie ${fmt(dist(S.me,S.target))} km.`;
     else msg=idleMsg();
     const toNext=60-S.t%60;
     const gpsL=`<p class="${'gps'+(gpsMsg.startsWith('GPS ni')||gpsMsg.startsWith('Zu schnell')||gpsMsg.startsWith('Kein')||gpsMsg.startsWith('Orte konnten')?' bad':' ok')}" id="gpsLine">${esc(gpsMsg||(S.geo&&S.geo.demo?'Testmodus ohne GPS':'Warte auf GPS …'))}</p>`;
     h=`<div class="dock-head"><b>${night?'Nachtruhe':S.t<S.shelterUntil?`Versteckt bis ${hhmm(S.shelterUntil)}`:S.fire?`Am Lagerfeuer bis ${hhmm(S.fire.until)}`:S.side==='hunter'?'Auf der Jagd':'Unterwegs'}</b><span>${night?'Weiter um 07:00':`${S.side==='hunter'?`Du jagst · ${S.caught} gefangen`:`Verstecke heute noch ${coverLeft()}×`}`}</span></div>
-      <p>${msg}</p>${modeHTML()}${nextPlaceHTML()}${gpsL}
+      <p>${msg}</p>${optsHTML()}${terHint()&&!S.target?`<p class="gps">${terHint()}</p>`:''}${nextPlaceHTML()}${gpsL}
       <div class="btns">${night
         ?`<button class="act primary" data-a="sleep">Bis 07:00 vorspulen</button>`
-        :`<button class="act primary" data-a="move"${(!t||anim)?' disabled':''}>Ziehen</button><button class="act" data-a="wait"${anim?' disabled':''}>1 Std vorspulen<small>Testmodus</small></button>`}</div>
+        :`<button class="act" data-a="wait"${anim?' disabled':''}>1 Std vorspulen<small>Testmodus</small></button>`}</div>
       ${tasksHTML()}${rosterHTML()}
       <div class="sec">km sammeln<span class="test">Test ohne Laufen</span></div>
       <div class="btns">
@@ -2131,6 +2166,7 @@ function act(e){const b=e.target.closest('[data-a]');if(!b||b.disabled)return;co
   else if(a==='walk'||a==='bike')collect(a); else if(a==='buy')buy(b.dataset.k); else if(a==='use')usePerk(b.dataset.k); else if(a==='poi')usePoi(b.dataset.id); else if(a==='loot')lootPoi(b.dataset.id); else if(a==='hide')useHide(b.dataset.id); else if(a==='build')build(b.dataset.k); else if(a==='abil')useAbil(b.dataset.k);
   else if(a==='sheet'){sheet=(b.dataset.s&&sheet!==b.dataset.s)?b.dataset.s:null;renderLS()}
   else if(a==='mode'){S.moveMode=b.dataset.v;planC=null;renderAll()}
+  else if(a==='go'){S.moveMode=b.dataset.v;move(b.dataset.v)}
   else if(a==='reset'){if(confirm('Laufendes Spiel löschen? Ausrüstung und Stufe bleiben.')){localStorage.removeItem('faehrte-game-1');location.reload()}}
   else if(a==='xp'){addXP(200);renderAll()} else if(a==='tok'){P.tok+=50;saveP();renderAll()}
   else if(a==='crate'){const g=rollItem();openLoot('Test-Kiste',['+5 EP'],g);addXP(5)}
